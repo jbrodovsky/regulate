@@ -18,8 +18,13 @@ default = ["std"]
 # selections never break.
 std = ["alloc"]
 alloc = []
-# Float math for `no_std` targets.
-libm = []
+# Transcendental float math (`Real::sqrt`, `exp`, `tan`) on `no_std` targets. With `std` the
+# standard library's versions are used instead.
+libm = ["dep:libm"]
+
+[dependencies]
+# Pure-Rust libm port, maintained by the Rust project. Internal only: not in the public API.
+libm = { version = "0.2", optional = true, default-features = false }
 
 [lints]
 workspace = true

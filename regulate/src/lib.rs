@@ -17,7 +17,8 @@
 //! - Tier 3: [`geometric`] (SO(3) and SE(3)), [`nonlinear`] (SMC, INDI), [`allocation`], and
 //!   [`mpc`] after v1
 //!
-//! [`error`] sits outside the tiers: every controller may return a [`ControlError`].
+//! Shared by every tier: [`controller`] (the [`Controller`] trait), [`real`] (the [`Real`] scalar
+//! trait for `f32` and `f64`) and [`error`] (every controller may return a [`ControlError`]).
 //!
 //! # Examples
 //!
@@ -47,6 +48,7 @@
 
 pub mod allocation;
 pub mod compensator;
+pub mod controller;
 pub mod error;
 pub mod geometric;
 pub mod linear;
@@ -54,6 +56,11 @@ pub mod loops;
 pub mod mpc;
 pub mod nonlinear;
 pub mod pid;
+pub mod real;
 
+/// Re-export of the trait every controller implements.
+pub use controller::Controller;
 /// Re-export of the error type returned throughout this crate.
 pub use error::ControlError;
+/// Re-export of the scalar trait tier 1 controllers are generic over.
+pub use real::Real;
