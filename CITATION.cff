@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+title: regulate
+abstract: >-
+  Feedback control in Rust, written the way the math is written. Controllers only see the plant
+  through its model and measurements, building blocks compose, and one no_std, panic-free API
+  runs from a desktop simulation to a flight controller.
+authors:
+  - family-names: Brodovsky
+    given-names: James
+    orcid: "https://orcid.org/0000-0002-1371-9044"
+repository-code: "https://github.com/jbrodovsky/regulate"
+url: "https://github.com/jbrodovsky/regulate"
+license:
+  - MIT
+  - Apache-2.0
+version: 0.0.1
+keywords:
+  - control systems
+  - pid
+  - lqr
+  - guidance navigation and control
+  - rust
+  - no_std
+  - embedded

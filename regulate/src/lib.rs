@@ -1,0 +1,59 @@
+//! Feedback control in Rust, written the way the math is written.
+//!
+//! Controllers only ever see the plant through its model and its measurements, and never know
+//! what vehicle or process they are driving. Building blocks (a PID loop, a feedforward term, a
+//! gain schedule, a compensator) compose by plain function calls, so a cascaded attitude loop and
+//! a temperature loop are written the same way. The core is `no_std`, allocation-free and
+//! panic-free, so one API runs from a desktop simulation to a flight controller.
+//!
+//! **Status:** placeholder. The crate builds and documents its plan; controllers arrive tier by
+//! tier, as laid out in the README roadmap.
+//!
+//! Planned modules, grouped by roadmap tier:
+//!
+//! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling)
+//! - Tier 2: [`linear`] (LQR, LQI, LQG with `estimate`, pole placement), [`compensator`]
+//!   (lead-lag, notch)
+//! - Tier 3: [`geometric`] (SO(3) and SE(3)), [`nonlinear`] (SMC, INDI), [`allocation`], and
+//!   [`mpc`] after v1
+//!
+//! [`error`] sits outside the tiers: every controller may return a [`ControlError`].
+//!
+//! # Examples
+//!
+//! The control law $u = k_p e$ with $e = r - y$, written as a fallible step that refuses a
+//! non-finite measurement instead of commanding the actuator with a NaN:
+//!
+//! ```
+//! use regulate::ControlError;
+//!
+//! /// u = k_p (r - y)
+//! fn proportional(gain: f64, setpoint: f64, measurement: f64) -> Result<f64, ControlError> {
+//!     if !measurement.is_finite() {
+//!         return Err(ControlError::NonFinite);
+//!     }
+//!     let error = setpoint - measurement;
+//!     Ok(gain * error)
+//! }
+//!
+//! assert_eq!(proportional(2.0, 1.0, 0.25)?, 1.5);
+//! assert_eq!(proportional(2.0, 1.0, f64::NAN), Err(ControlError::NonFinite));
+//! # Ok::<(), ControlError>(())
+//! ```
+// Tests link `std` so they can assert on `to_string()` and friends in every feature
+// combination. The library itself stays `no_std`: the non-test lib target and the bare-metal
+// CI build check that.
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+
+pub mod allocation;
+pub mod compensator;
+pub mod error;
+pub mod geometric;
+pub mod linear;
+pub mod loops;
+pub mod mpc;
+pub mod nonlinear;
+pub mod pid;
+
+/// Re-export of the error type returned throughout this crate.
+pub use error::ControlError;

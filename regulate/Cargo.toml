@@ -1,0 +1,29 @@
+[package]
+name = "regulate"
+description = "Feedback control for embedded and desktop Rust, written the way the math is written."
+readme = "../README.md"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+categories.workspace = true
+keywords.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["std"]
+# `std` implies `alloc`; `alloc` will enable dynamically sized (`Dyn`) plants and controllers.
+# Both are empty until the first controller lands; they exist now so downstream feature
+# selections never break.
+std = ["alloc"]
+alloc = []
+# Float math for `no_std` targets.
+libm = []
+
+[lints]
+workspace = true
+
+# docs.rs runs rustdoc from the package directory.
+[package.metadata.docs.rs]
+rustdoc-args = ["--html-in-header", "katex-header.html"]

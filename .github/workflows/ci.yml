@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Any rustc or clippy warning fails the build. Cargo's own manifest lints are not reached by
+  # RUSTFLAGS; they are denied in `[workspace.lints.cargo]` in Cargo.toml instead.
+  RUSTFLAGS: -D warnings
+  # Replaces `build.rustdocflags` in .cargo/config.toml, so the KaTeX header is repeated here.
+  RUSTDOCFLAGS: -D warnings --html-in-header regulate/katex-header.html
+
+# Every Rust job installs the toolchain pinned in rust-toolchain.toml (channel, components and
+# the thumbv7em target). That pin is the lint-reproducibility gate: CI and local builds must
+# see the same pedantic/nursery lint set.
+jobs:
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install && rustup show
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: clippy (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            flags: ""
+          # regulate-sim needs std and depends on regulate's default features. Cargo unifies
+          # features across the workspace, so it is excluded here or it would turn std back on.
+          - name: no_std
+            flags: --exclude regulate-sim --no-default-features
+          - name: no_std + alloc
+            flags: --exclude regulate-sim --no-default-features --features alloc
+          - name: no_std + libm
+            flags: --exclude regulate-sim --no-default-features --features libm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install && rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: clippy-${{ matrix.name }}
+      - run: cargo clippy --workspace --all-targets ${{ matrix.flags }}
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install && rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+
+  coverage:
+    name: coverage (tarpaulin)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install && rustup show
+      - uses: Swatinem/rust-cache@v2
+      # Prebuilt binary; `cargo install` would add minutes to every run.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-tarpaulin
+      # Settings and the 90% gate live in tarpaulin.toml. opt-level 0 so inlining cannot
+      # misattribute lines ([profile.test] uses 2 for fast property tests).
+      - run: cargo tarpaulin --config tarpaulin.toml
+        env:
+          CARGO_PROFILE_TEST_OPT_LEVEL: 0
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: coverage-report
+          path: target/coverage/
+
+  rustdoc:
+    name: rustdoc
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install && rustup show
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --workspace --no-deps
+
+  doc-lint:
+    name: doc comments (xtask doc-lint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install && rustup show
+      - uses: Swatinem/rust-cache@v2
+      # Summary, # Arguments, # Returns, # Errors and a runnable # Examples on every public item.
+      # The doctests themselves run in the `test` job. Template: "Doc comments" in AGENTS.md.
+      - run: cargo xtask doc-lint
+
+  user-guide:
+    name: user guide (mkdocs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # setup-uv publishes no floating major tag, so it is pinned exactly.
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: uvx --with-requirements docs/requirements.txt mkdocs build --strict
+
+  bare-metal:
+    name: bare metal (thumbv7em-none-eabihf)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install && rustup show
+      - uses: Swatinem/rust-cache@v2
+      # No std on the target, so any accidental std use in the core fails to link here.
+      - run: cargo build -p regulate --no-default-features --features libm --target thumbv7em-none-eabihf
