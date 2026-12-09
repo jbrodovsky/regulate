@@ -1,0 +1,525 @@
+//! Canonical plant models and a fixed-step RK4 integrator.
+//!
+//! Each plant is a single-input, single-output continuous-time system
+//!
+//! ```math
+//! \dot{x} = f(x, u), \qquad y = h(x)
+//! ```
+//!
+//! with an $N$-element state $x$, an input $u$ and an output $y$, all in SI units. [`rk4_step`]
+//! advances any [`Plant`] by one time step with the input held constant (zero-order hold), which
+//! matches a discrete controller driving a continuous plant.
+//!
+//! # Examples
+//!
+//! A first-order lag driven by a unit step reaches $1 - e^{-1}$ after one time constant:
+//!
+//! ```
+//! use regulate_sim::plant::{rk4_step, FirstOrderLag, Plant};
+//! # use regulate_sim::regulate::ControlError;
+//!
+//! let plant = FirstOrderLag::new(1.0, 0.5)?;
+//! let mut state = [0.0];
+//! for _ in 0..500 {
+//!     state = rk4_step(&plant, &state, 1.0, 0.001);
+//! }
+//! assert!((plant.output(&state) - (1.0 - (-1.0_f64).exp())).abs() < 1e-9);
+//! # Ok::<(), ControlError>(())
+//! ```
+
+use regulate::ControlError;
+
+/// A continuous-time SISO plant $\dot{x} = f(x, u)$, $y = h(x)$ with $N$ states.
+///
+/// # Examples
+///
+/// ```
+/// use regulate_sim::plant::{DoubleIntegrator, Plant};
+///
+/// let plant = DoubleIntegrator;
+/// // State [position, velocity]; a unit force accelerates it at 1 m/s².
+/// assert_eq!(plant.derivative(&[0.0, 2.0], 1.0), [2.0, 1.0]);
+/// assert_eq!(plant.output(&[3.0, 2.0]), 3.0);
+/// ```
+pub trait Plant<const N: usize> {
+    /// Returns the state derivative $\dot{x} = f(x, u)$.
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - The state $x$.
+    /// * `input` - The input $u$.
+    ///
+    /// # Returns
+    ///
+    /// The derivative $\dot{x}$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate_sim::plant::{FirstOrderLag, Plant};
+    /// # use regulate_sim::regulate::ControlError;
+    ///
+    /// let plant = FirstOrderLag::new(2.0, 0.5)?;
+    /// assert_eq!(plant.derivative(&[0.0], 1.0), [4.0]);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    fn derivative(&self, state: &[f64; N], input: f64) -> [f64; N];
+
+    /// Returns the measured output $y = h(x)$.
+    ///
+    /// # Arguments
+    ///
+    /// * `state` - The state $x$.
+    ///
+    /// # Returns
+    ///
+    /// The output $y$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate_sim::plant::{FirstOrderLag, Plant};
+    /// # use regulate_sim::regulate::ControlError;
+    ///
+    /// let plant = FirstOrderLag::new(2.0, 0.5)?;
+    /// assert_eq!(plant.output(&[0.25]), 0.25);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    fn output(&self, state: &[f64; N]) -> f64;
+}
+
+/// Advances a plant by one time step with fourth-order Runge-Kutta, holding the input constant.
+///
+/// ```math
+/// \begin{aligned}
+/// k_1 &= f(x_k, u_k), & k_2 &= f(x_k + \tfrac{h}{2} k_1, u_k), \\
+/// k_3 &= f(x_k + \tfrac{h}{2} k_2, u_k), & k_4 &= f(x_k + h k_3, u_k), \\
+/// x_{k+1} &= x_k + \tfrac{h}{6} (k_1 + 2 k_2 + 2 k_3 + k_4)
+/// \end{aligned}
+/// ```
+///
+/// # Arguments
+///
+/// * `plant` - The plant $f$.
+/// * `state` - The state $x_k$.
+/// * `input` - The input $u_k$, held over the step.
+/// * `time_step` - The step $h$, in seconds.
+///
+/// # Returns
+///
+/// The state $x_{k+1}$.
+///
+/// # Examples
+///
+/// RK4 is exact for a double integrator under a constant force:
+///
+/// ```
+/// use regulate_sim::plant::{rk4_step, DoubleIntegrator};
+///
+/// let state = rk4_step(&DoubleIntegrator, &[0.0, 0.0], 2.0, 1.0);
+/// assert_eq!(state, [1.0, 2.0]);
+/// ```
+pub fn rk4_step<P: Plant<N>, const N: usize>(plant: &P, state: &[f64; N], input: f64, time_step: f64) -> [f64; N] {
+    let half_step = 0.5 * time_step;
+    let k1 = plant.derivative(state, input);
+    let k2 = plant.derivative(&add_scaled(state, &k1, half_step), input);
+    let k3 = plant.derivative(&add_scaled(state, &k2, half_step), input);
+    let k4 = plant.derivative(&add_scaled(state, &k3, time_step), input);
+    let mut next = *state;
+    for ((((value, d1), d2), d3), d4) in next.iter_mut().zip(k1).zip(k2).zip(k3).zip(k4) {
+        *value += time_step / 6.0 * (d1 + 2.0 * d2 + 2.0 * d3 + d4);
+    }
+    next
+}
+
+/// Returns $x + s v$ element-wise.
+fn add_scaled<const N: usize>(state: &[f64; N], rate: &[f64; N], scale: f64) -> [f64; N] {
+    let mut result = *state;
+    for (value, derivative) in result.iter_mut().zip(rate) {
+        *value += scale * derivative;
+    }
+    result
+}
+
+/// Returns `Ok(value)` if it is finite and strictly positive.
+fn positive(value: f64) -> Result<f64, ControlError> {
+    if !value.is_finite() {
+        Err(ControlError::NonFinite)
+    } else if value <= 0.0 {
+        Err(ControlError::InvalidParameter)
+    } else {
+        Ok(value)
+    }
+}
+
+/// Returns `Ok(value)` if it is finite and not negative.
+fn non_negative(value: f64) -> Result<f64, ControlError> {
+    if !value.is_finite() {
+        Err(ControlError::NonFinite)
+    } else if value < 0.0 {
+        Err(ControlError::InvalidParameter)
+    } else {
+        Ok(value)
+    }
+}
+
+/// A first-order lag $\tau \dot{y} = K u - y$, with the output $y$ as its only state.
+///
+/// Transfer function $G(s) = K / (\tau s + 1)$.
+///
+/// # Examples
+///
+/// ```
+/// use regulate_sim::plant::{FirstOrderLag, Plant};
+/// # use regulate_sim::regulate::ControlError;
+///
+/// let plant = FirstOrderLag::new(1.0, 2.0)?;
+/// assert_eq!(plant.derivative(&[1.0], 1.0), [0.0]);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FirstOrderLag {
+    gain: f64,
+    time_constant: f64,
+}
+
+impl FirstOrderLag {
+    /// Creates a first-order lag.
+    ///
+    /// # Arguments
+    ///
+    /// * `gain` - The DC gain $K$.
+    /// * `time_constant` - The time constant $\tau$, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// The plant.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if a parameter is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if $\tau \le 0$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate_sim::plant::FirstOrderLag;
+    /// use regulate_sim::regulate::ControlError;
+    ///
+    /// assert!(FirstOrderLag::new(1.0, 0.5).is_ok());
+    /// assert_eq!(FirstOrderLag::new(1.0, 0.0), Err(ControlError::InvalidParameter));
+    /// ```
+    pub fn new(gain: f64, time_constant: f64) -> Result<Self, ControlError> {
+        if !gain.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        Ok(Self {
+            gain,
+            time_constant: positive(time_constant)?,
+        })
+    }
+}
+
+impl Plant<1> for FirstOrderLag {
+    fn derivative(&self, state: &[f64; 1], input: f64) -> [f64; 1] {
+        let [output] = *state;
+        [(self.gain * input - output) / self.time_constant]
+    }
+
+    fn output(&self, state: &[f64; 1]) -> f64 {
+        state[0]
+    }
+}
+
+/// A mass-spring-damper $m \ddot{p} + c \dot{p} + k p = F$, with state $x = [p, \dot{p}]$.
+///
+/// The input is a force $F$ in newtons and the output the position $p$ in metres.
+///
+/// # Examples
+///
+/// ```
+/// use regulate_sim::plant::{MassSpringDamper, Plant};
+/// # use regulate_sim::regulate::ControlError;
+///
+/// let plant = MassSpringDamper::new(2.0, 0.5, 8.0)?;
+/// // At rest, displaced 1 m: the spring pulls back at k/m = 4 m/s².
+/// assert_eq!(plant.derivative(&[1.0, 0.0], 0.0), [0.0, -4.0]);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MassSpringDamper {
+    mass: f64,
+    damping: f64,
+    stiffness: f64,
+}
+
+impl MassSpringDamper {
+    /// Creates a mass-spring-damper.
+    ///
+    /// # Arguments
+    ///
+    /// * `mass` - The mass $m$, in kilograms.
+    /// * `damping` - The damping coefficient $c$, in N·s/m.
+    /// * `stiffness` - The spring constant $k$, in N/m.
+    ///
+    /// # Returns
+    ///
+    /// The plant.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if a parameter is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if $m \le 0$, $c < 0$ or $k < 0$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate_sim::plant::MassSpringDamper;
+    /// use regulate_sim::regulate::ControlError;
+    ///
+    /// assert!(MassSpringDamper::new(1.0, 0.2, 4.0).is_ok());
+    /// assert_eq!(MassSpringDamper::new(0.0, 0.2, 4.0), Err(ControlError::InvalidParameter));
+    /// ```
+    pub fn new(mass: f64, damping: f64, stiffness: f64) -> Result<Self, ControlError> {
+        Ok(Self {
+            mass: positive(mass)?,
+            damping: non_negative(damping)?,
+            stiffness: non_negative(stiffness)?,
+        })
+    }
+}
+
+impl Plant<2> for MassSpringDamper {
+    fn derivative(&self, state: &[f64; 2], input: f64) -> [f64; 2] {
+        let [position, velocity] = *state;
+        let acceleration = (input - self.damping * velocity - self.stiffness * position) / self.mass;
+        [velocity, acceleration]
+    }
+
+    fn output(&self, state: &[f64; 2]) -> f64 {
+        state[0]
+    }
+}
+
+/// A unit-mass double integrator $\ddot{p} = u$, with state $x = [p, \dot{p}]$.
+///
+/// The output is the position $p$.
+///
+/// # Examples
+///
+/// ```
+/// use regulate_sim::plant::{DoubleIntegrator, Plant};
+///
+/// assert_eq!(DoubleIntegrator.derivative(&[0.0, 1.0], -1.0), [1.0, -1.0]);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct DoubleIntegrator;
+
+impl Plant<2> for DoubleIntegrator {
+    fn derivative(&self, state: &[f64; 2], input: f64) -> [f64; 2] {
+        let [_, velocity] = *state;
+        [velocity, input]
+    }
+
+    fn output(&self, state: &[f64; 2]) -> f64 {
+        state[0]
+    }
+}
+
+/// An armature-controlled DC motor, with state $x = [\omega, i]$ and output the speed $\omega$.
+///
+/// ```math
+/// J \dot{\omega} = K_t i - b \omega, \qquad L \dot{i} = V - R i - K_t \omega
+/// ```
+///
+/// The input is the armature voltage $V$. The torque and back-EMF constants are equal in SI
+/// units, so one constant $K_t$ serves both.
+///
+/// # Examples
+///
+/// ```
+/// use regulate_sim::plant::{DcMotor, Plant};
+/// # use regulate_sim::regulate::ControlError;
+///
+/// let motor = DcMotor::new(0.01, 0.1, 0.01, 1.0, 0.5)?;
+/// // At rest, 1 V drives current up at V / L = 2 A/s.
+/// assert_eq!(motor.derivative(&[0.0, 0.0], 1.0), [0.0, 2.0]);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DcMotor {
+    inertia: f64,
+    friction: f64,
+    motor_constant: f64,
+    resistance: f64,
+    inductance: f64,
+}
+
+impl DcMotor {
+    /// Creates a DC motor.
+    ///
+    /// # Arguments
+    ///
+    /// * `inertia` - The rotor inertia $J$, in kg·m².
+    /// * `friction` - The viscous friction $b$, in N·m·s.
+    /// * `motor_constant` - The torque and back-EMF constant $K_t$, in N·m/A.
+    /// * `resistance` - The armature resistance $R$, in ohms.
+    /// * `inductance` - The armature inductance $L$, in henries.
+    ///
+    /// # Returns
+    ///
+    /// The plant.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if a parameter is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if $J$, $K_t$ or $L$ is not positive, or $b$ or $R$
+    /// is negative.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate_sim::plant::DcMotor;
+    /// use regulate_sim::regulate::ControlError;
+    ///
+    /// assert!(DcMotor::new(0.01, 0.1, 0.01, 1.0, 0.5).is_ok());
+    /// assert_eq!(DcMotor::new(0.01, 0.1, 0.01, 1.0, 0.0), Err(ControlError::InvalidParameter));
+    /// ```
+    pub fn new(
+        inertia: f64,
+        friction: f64,
+        motor_constant: f64,
+        resistance: f64,
+        inductance: f64,
+    ) -> Result<Self, ControlError> {
+        Ok(Self {
+            inertia: positive(inertia)?,
+            friction: non_negative(friction)?,
+            motor_constant: positive(motor_constant)?,
+            resistance: non_negative(resistance)?,
+            inductance: positive(inductance)?,
+        })
+    }
+
+    /// Returns the steady-state speed per volt, $K_t / (R b + K_t^2)$, in rad/(s·V).
+    ///
+    /// # Returns
+    ///
+    /// The DC gain from voltage to speed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate_sim::plant::DcMotor;
+    /// # use regulate_sim::regulate::ControlError;
+    ///
+    /// let motor = DcMotor::new(0.01, 0.0, 0.5, 1.0, 0.5)?;
+    /// assert_eq!(motor.dc_gain(), 2.0);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn dc_gain(&self) -> f64 {
+        let back_emf_damping = self.motor_constant.powi(2);
+        self.motor_constant / (self.resistance * self.friction + back_emf_damping)
+    }
+}
+
+impl Plant<2> for DcMotor {
+    fn derivative(&self, state: &[f64; 2], input: f64) -> [f64; 2] {
+        let [speed, current] = *state;
+        let angular_acceleration = (self.motor_constant * current - self.friction * speed) / self.inertia;
+        let current_rate = (input - self.resistance * current - self.motor_constant * speed) / self.inductance;
+        [angular_acceleration, current_rate]
+    }
+
+    fn output(&self, state: &[f64; 2]) -> f64 {
+        state[0]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn simulate<P: Plant<N>, const N: usize>(
+        plant: &P,
+        mut state: [f64; N],
+        input: f64,
+        time_step: f64,
+        steps: u32,
+    ) -> [f64; N] {
+        for _ in 0..steps {
+            state = rk4_step(plant, &state, input, time_step);
+        }
+        state
+    }
+
+    #[test]
+    fn first_order_lag_matches_analytic_step() {
+        let plant = FirstOrderLag::new(3.0, 0.2).unwrap();
+        let state = simulate(&plant, [0.0], 2.0, 1e-3, 500);
+        let expected = 6.0 * (1.0 - (-0.5_f64 / 0.2).exp());
+        assert!((plant.output(&state) - expected).abs() < 1e-10);
+    }
+
+    #[test]
+    fn double_integrator_is_exact() {
+        let state = simulate(&DoubleIntegrator, [1.0, -1.0], 0.5, 0.1, 20);
+        // p = p0 + v0 t + u t²/2 = 1 - 2 + 1 = 0, v = v0 + u t = 0.
+        assert!(state[0].abs() < 1e-12);
+        assert!(state[1].abs() < 1e-12);
+    }
+
+    #[test]
+    fn mass_spring_damper_settles_at_static_deflection() {
+        let plant = MassSpringDamper::new(1.0, 2.0, 4.0).unwrap();
+        let state = simulate(&plant, [0.0, 0.0], 8.0, 1e-3, 30_000);
+        assert!((plant.output(&state) - 2.0).abs() < 1e-9);
+        assert!(state[1].abs() < 1e-9);
+    }
+
+    #[test]
+    fn undamped_oscillator_conserves_energy() {
+        let plant = MassSpringDamper::new(1.0, 0.0, 1.0).unwrap();
+        let period = 2.0 * core::f64::consts::PI;
+        let state = simulate(&plant, [1.0, 0.0], 0.0, period / 1000.0, 1000);
+        assert!((state[0] - 1.0).abs() < 1e-9);
+        assert!(state[1].abs() < 1e-9);
+    }
+
+    #[test]
+    fn dc_motor_reaches_dc_gain() {
+        let motor = DcMotor::new(0.01, 0.1, 0.01, 1.0, 0.5).unwrap();
+        let state = simulate(&motor, [0.0, 0.0], 12.0, 1e-3, 10_000);
+        assert!((motor.output(&state) - 12.0 * motor.dc_gain()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rk4_error_is_fourth_order() {
+        let plant = FirstOrderLag::new(1.0, 1.0).unwrap();
+        let exact = 1.0 - (-1.0_f64).exp();
+        let coarse = (simulate(&plant, [0.0], 1.0, 0.1, 10)[0] - exact).abs();
+        let fine = (simulate(&plant, [0.0], 1.0, 0.05, 20)[0] - exact).abs();
+        let ratio = coarse / fine;
+        assert!((14.0..18.0).contains(&ratio), "ratio {ratio}");
+    }
+
+    #[test]
+    fn constructors_reject_bad_parameters() {
+        assert_eq!(FirstOrderLag::new(f64::NAN, 1.0), Err(ControlError::NonFinite));
+        assert_eq!(FirstOrderLag::new(1.0, -1.0), Err(ControlError::InvalidParameter));
+        assert_eq!(FirstOrderLag::new(1.0, f64::INFINITY), Err(ControlError::NonFinite));
+        assert_eq!(
+            MassSpringDamper::new(1.0, -0.1, 1.0),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(MassSpringDamper::new(1.0, 0.1, f64::NAN), Err(ControlError::NonFinite));
+        assert_eq!(
+            DcMotor::new(0.01, 0.1, 0.0, 1.0, 0.5),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(
+            DcMotor::new(0.01, 0.1, 0.01, -1.0, 0.5),
+            Err(ControlError::InvalidParameter)
+        );
+    }
+}
