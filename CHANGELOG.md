@@ -10,6 +10,8 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- `nonlinear::SlidingMode`: sliding mode control with a boundary layer on $s = \dot e + \lambda e$,
+  with optional equivalent control (`update_with_equivalent`), and the `nonlinear::PhaseState` data type.
 - `linear::ackermann_gain`: single-input pole placement by Ackermann's formula.
 - Discrete LQR and LQI: `linear::lqr_gain`, `linear::StateFeedback` (saturated $u = -K(x - x_r)$)
   and `linear::Lqi` (output-error integrator held while any input saturates).
