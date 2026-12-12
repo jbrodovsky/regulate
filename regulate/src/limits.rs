@@ -143,6 +143,9 @@ impl<T: Real> OutputLimits<T> {
 
     /// Clamps a value to the limits.
     ///
+    /// A NaN input comes back as $u_{\min}$, a valid command, so check finiteness before
+    /// clamping rather than after. The controllers in this crate do.
+    ///
     /// # Arguments
     ///
     /// * `value` - The unclamped command $u$.
@@ -159,6 +162,7 @@ impl<T: Real> OutputLimits<T> {
     /// let limits = OutputLimits::new(-1.0, 1.0)?;
     /// assert_eq!(limits.clamp(-4.0), -1.0);
     /// assert_eq!(limits.clamp(0.5), 0.5);
+    /// assert_eq!(limits.clamp(f64::NAN), -1.0);
     /// # Ok::<(), ControlError>(())
     /// ```
     pub fn clamp(&self, value: T) -> T {

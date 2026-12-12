@@ -6,8 +6,8 @@
 //! a temperature loop are written the same way. The core is `no_std`, allocation-free and
 //! panic-free, so one API runs from a desktop simulation to a flight controller.
 //!
-//! **Status:** placeholder. The crate builds and documents its plan; controllers arrive tier by
-//! tier, as laid out in the README roadmap.
+//! **Status:** pre-release. Controllers arrive tier by tier, as laid out in the README roadmap,
+//! and the API is not stable yet.
 //!
 //! Planned modules, grouped by roadmap tier:
 //!
