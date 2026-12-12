@@ -24,8 +24,8 @@ Non-goals for v1, stated up front to prevent scope creep:
 - Guidance and trajectory generation (path planning, minimum-snap, optimal guidance laws). These produce setpoints and belong in their own crate
 - System identification and automatic tuning
 - Nonlinear MPC and a built-in QP solver. Linear MPC arrives after v1, behind a solver trait
-- Domain-specific vehicle models and mixers. These belong in downstream crates, or in `regulate-sim` as examples
-- Classical frequency-domain design tools (Bode, Nyquist, root locus). The desktop simulator may grow analysis helpers, but the core does not
+- Domain-specific vehicle models and mixers. These belong in downstream crates, or in examples
+- Classical frequency-domain design tools (Bode, Nyquist, root locus). The core ships step-response metrics, but not frequency-domain design tools
 
 ## Design principles
 
@@ -62,8 +62,7 @@ pub trait Controller {
 ### Crate layout
 
 ```
-regulate/       core: controllers, structures, ControlError (no_std)
-regulate-sim/   desktop closed-loop simulator: plants, scenarios, metrics, figures (unpublished)
+regulate/       core: controllers, structures, plants, metrics, ControlError (no_std)
 xtask/          repository tooling (`cargo xtask doc-lint`)
 docs/           user guide (MkDocs); docs/design.md records design decisions
 ```
@@ -121,15 +120,14 @@ Controllers arrive in three tiers. Tier 1 is what most embedded loops need; tier
 Every controller merges only with evidence that it does what its equation says.
 
 - **Analytic ground truth:** closed-loop poles match the design; LQR gains match a reference DARE solution; Tustin-discretized compensators match their continuous frequency response below Nyquist.
-- **Closed-loop metrics:** step responses in `regulate-sim` checked for rise time, overshoot, settling time and steady-state error against the analytic values for canonical plants (first-order lag, mass-spring-damper, DC motor, double integrator).
+- **Closed-loop metrics:** step responses (`regulate::plants`, `regulate::metrics`) checked for rise time, overshoot, settling time and steady-state error against the analytic values for canonical plants (first-order lag, mass-spring-damper, DC motor, double integrator).
 - **Safety properties:** property-based tests (`proptest`) that outputs stay within limits and finite for any finite input, that the integrator does not wind up under saturation, and that a failed step leaves the controller unchanged.
 - **Embedded:** the `no_std` bare-metal build and the panic lints from the previous section.
 
 ## Layout
 
 ```
-regulate/       core crate (no_std): controllers, structures, ControlError
-regulate-sim/   desktop closed-loop simulator (unpublished)
+regulate/       core crate (no_std): controllers, structures, plants, metrics, ControlError
 xtask/          repository tooling (`cargo xtask doc-lint`)
 docs/           user guide (MkDocs); docs/design.md records design decisions
 mkdocs.yml      docs site config

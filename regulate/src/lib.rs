@@ -17,6 +17,10 @@
 //! - Tier 3: [`geometric`] (SO(3) and SE(3)), [`nonlinear`] (SMC, INDI), [`allocation`], and
 //!   [`mpc`] after v1
 //!
+//! For design and verification: [`plants`] (the [`plants::Plant`] trait for your own models, a
+//! fixed-step RK4 integrator and a few canonical plants) and [`metrics`] (step-response
+//! metrics).
+//!
 //! Shared by every tier: [`controller`] (the [`Controller`] trait), [`real`] (the [`Real`] scalar
 //! trait for `f32` and `f64`) and [`error`] (every controller may return a [`ControlError`]).
 //!
@@ -53,9 +57,11 @@ pub mod error;
 pub mod geometric;
 pub mod linear;
 pub mod loops;
+pub mod metrics;
 pub mod mpc;
 pub mod nonlinear;
 pub mod pid;
+pub mod plants;
 pub mod real;
 
 /// Re-export of the trait every controller implements.

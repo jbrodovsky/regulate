@@ -15,7 +15,7 @@ open an issue first so we can agree on the shape before you write the code.
   a bug.
 - **Propose a feature or controller**, using the feature request form. Equations are welcome.
 - **Improve the docs**: the rustdoc, or the user guide in [`docs/`](docs/).
-- **Add a worked example** to `regulate-sim` from a new domain. Examples that reuse the same
+- **Add a worked example** from a new domain. Examples that reuse the same
   building blocks are the best demonstration of the thesis.
 - **Send a pull request** for an open issue.
 
@@ -114,7 +114,7 @@ what its equation says, following the README's
 - **Analytic ground truth:** closed-loop poles, reference LQR gains, or the continuous frequency
   response of a discretized compensator.
 - **Closed-loop metrics:** step-response rise time, overshoot, settling time and steady-state
-  error on canonical plants in `regulate-sim`.
+  error on the canonical plants in `regulate::plants`.
 - **Safety properties:** `proptest` checks that outputs stay finite and within limits, that the
   integrator does not wind up under saturation, and that a failed step leaves the controller
   unchanged.
