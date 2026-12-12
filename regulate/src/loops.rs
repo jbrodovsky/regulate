@@ -1,9 +1,13 @@
-//! Loop structures (tier 1): gain scheduling; cascaded loops and feedforward are planned.
+//! Loop structures (tier 1): feedforward and gain scheduling; cascaded loops are planned.
 //!
 //! Cascades connect an outer controller's output to an inner controller's setpoint, with
 //! limits passed down so the inner loop's saturation stops the outer integrator. Feedforward adds
 //! a model-based term $u_{\text{ff}}(r, \dot{r})$ to a feedback law. Gain scheduling
 //! interpolates controller parameters over a scheduling variable such as airspeed or altitude.
+//!
+//! [`Feedforward`] computes a model-based command that a feedback law adds before it saturates,
+//! for example through [`Pid::update_with_feedforward`](crate::pid::Pid::update_with_feedforward),
+//! so limits and anti-windup see the total command.
 //!
 //! A [`Schedule`] is a fixed-size table, so it needs no allocation. It is applied by a plain
 //! function call each step, for example `pid.set_gains(schedule.evaluate(airspeed)?)`.
@@ -71,6 +75,136 @@ impl<T: Real> Interpolate<T> for T {
         let value = *self + fraction * (*other - *self);
         if value.is_finite() {
             Ok(value)
+        } else {
+            Err(ControlError::NonFinite)
+        }
+    }
+}
+
+/// A linear feedforward term $u_{\text{ff}} = k_r r + k_v \dot{r}$.
+///
+/// $k_r$ inverts the plant's DC gain (for a plant with DC gain $K$, $k_r = 1/K$), and $k_v$
+/// cancels a first-order lag or viscous friction while the setpoint moves.
+///
+/// # Examples
+///
+/// ```
+/// use regulate::loops::Feedforward;
+/// use regulate::ControlError;
+///
+/// let feedforward = Feedforward::new(0.5, 0.1)?;
+/// assert_eq!(feedforward.command(2.0, 10.0)?, 2.0);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Feedforward<T: Real> {
+    setpoint_gain: T,
+    rate_gain: T,
+}
+
+impl<T: Real> Feedforward<T> {
+    /// Creates a feedforward term.
+    ///
+    /// # Arguments
+    ///
+    /// * `setpoint_gain` - $k_r$, applied to the setpoint.
+    /// * `rate_gain` - $k_v$, applied to the setpoint rate, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// The feedforward term.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if a gain is NaN or $\pm\infty$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::Feedforward;
+    /// use regulate::ControlError;
+    ///
+    /// assert_eq!(Feedforward::new(f64::NAN, 0.0), Err(ControlError::NonFinite));
+    /// ```
+    pub fn new(setpoint_gain: T, rate_gain: T) -> Result<Self, ControlError> {
+        if setpoint_gain.is_finite() && rate_gain.is_finite() {
+            Ok(Self {
+                setpoint_gain,
+                rate_gain,
+            })
+        } else {
+            Err(ControlError::NonFinite)
+        }
+    }
+
+    /// Returns the setpoint gain $k_r$.
+    ///
+    /// # Returns
+    ///
+    /// $k_r$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::Feedforward;
+    /// # use regulate::ControlError;
+    ///
+    /// assert_eq!(Feedforward::new(0.5, 0.1)?.setpoint_gain(), 0.5);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn setpoint_gain(&self) -> T {
+        self.setpoint_gain
+    }
+
+    /// Returns the rate gain $k_v$, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// $k_v$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::Feedforward;
+    /// # use regulate::ControlError;
+    ///
+    /// assert_eq!(Feedforward::new(0.5, 0.1)?.rate_gain(), 0.1);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn rate_gain(&self) -> T {
+        self.rate_gain
+    }
+
+    /// Returns the feedforward command $u_{\text{ff}} = k_r r + k_v \dot{r}$.
+    ///
+    /// # Arguments
+    ///
+    /// * `setpoint` - The setpoint $r$.
+    /// * `setpoint_rate` - Its rate of change $\dot{r}$, per second.
+    ///
+    /// # Returns
+    ///
+    /// $u_{\text{ff}}$.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input or the result is NaN or $\pm\infty$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::Feedforward;
+    /// use regulate::ControlError;
+    ///
+    /// let feedforward = Feedforward::new(2.0, 0.0)?;
+    /// assert_eq!(feedforward.command(1.5, 0.0)?, 3.0);
+    /// assert_eq!(feedforward.command(f64::NAN, 0.0), Err(ControlError::NonFinite));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn command(&self, setpoint: T, setpoint_rate: T) -> Result<T, ControlError> {
+        let command = self.setpoint_gain * setpoint + self.rate_gain * setpoint_rate;
+        if command.is_finite() {
+            Ok(command)
         } else {
             Err(ControlError::NonFinite)
         }
@@ -273,6 +407,18 @@ mod tests {
         let schedule = Schedule::new([0.0, 1.0], [-f64::MAX, f64::MAX]).unwrap();
         assert_eq!(schedule.evaluate(0.5), Err(ControlError::NonFinite));
         assert_eq!(schedule.evaluate(f64::INFINITY), Err(ControlError::NonFinite));
+    }
+
+    #[test]
+    fn feedforward() {
+        let feedforward = Feedforward::new(0.5_f64, 0.1).unwrap();
+        assert_eq!((feedforward.setpoint_gain(), feedforward.rate_gain()), (0.5, 0.1));
+        assert!((feedforward.command(2.0, 10.0).unwrap() - 2.0).abs() < 1e-12);
+        assert_eq!(
+            feedforward.command(f64::MAX, f64::MAX * 10.0),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(Feedforward::new(0.0, f64::INFINITY), Err(ControlError::NonFinite));
     }
 
     #[test]
