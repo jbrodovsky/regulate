@@ -43,6 +43,12 @@ the two crates are meant to feel like one stack.
    `sqrt`, `exp` and `tan` need `std` or `libm` (the `libm` crate, internal only). Tier 2 code
    bounds `T: Real + nalgebra::RealField`. Name the generic scalar `T` so clippy's
    `arithmetic_side_effects` allow-list applies.
+10. **Compensator time step** (#15, #16): lead-lag and notch filters take `time_step` on every
+    update like every other block, and recompute their prewarped Tustin coefficients only when
+    it differs from the previous call (one `tan`), so a steady loop rate costs nothing extra
+    and a jittery scheduler stays correct. Direct form I state keeps past inputs and outputs
+    meaningful across a coefficient change. Compensators carry no output limits: they shape
+    signals, not actuators.
 
 ## Open
 
