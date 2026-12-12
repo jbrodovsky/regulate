@@ -13,6 +13,8 @@ minor version bump (0.x) may contain breaking changes.
 - `pid::Pid`: discrete PID in parallel or ideal form (`pid::Gains`), derivative on measurement
   with a first-order derivative filter, and output limits. Built with `Pid::new` or
   `Pid::builder`.
+- PID rate limits (`PidBuilder::rate_limit`), anti-windup (`pid::AntiWindup`: clamping, the
+  default, or back-calculation) and bumpless transfer (`Pid::track`).
 - `OutputLimits`, the output bounds every actuator-commanding controller carries.
 - The `Controller` trait: `update(&setpoint, &measurement, time_step)` and `reset`, with
   associated `Scalar`, `Setpoint`, `Measurement` and `Output` types.
