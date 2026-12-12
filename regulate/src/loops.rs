@@ -27,7 +27,9 @@ use crate::{ControlError, Real};
 ///
 /// # For implementors
 ///
-/// Return [`ControlError::NonFinite`] rather than a value with a NaN or $\pm\infty$ in it.
+/// Return [`ControlError::NonFinite`] rather than a value with a NaN or $\pm\infty$ in it, and
+/// return exactly `self` at $\lambda = 0$ and exactly `other` at $\lambda = 1$, so a
+/// [`Schedule`] reproduces its table at the breakpoints.
 ///
 /// # Examples
 ///
@@ -39,7 +41,7 @@ use crate::{ControlError, Real};
 /// # Ok::<(), ControlError>(())
 /// ```
 pub trait Interpolate<T: Real>: Sized {
-    /// Returns $a + \lambda (b - a)$, a fraction $\lambda$ of the way from `self` to `other`.
+    /// Returns $(1 - \lambda) a + \lambda b$, a fraction $\lambda$ of the way from `self` to `other`.
     ///
     /// # Arguments
     ///
@@ -67,8 +69,10 @@ pub trait Interpolate<T: Real>: Sized {
 }
 
 impl<T: Real> Interpolate<T> for T {
+    /// $(1 - \lambda) a + \lambda b$ rather than $a + \lambda (b - a)$: it is exact at both ends,
+    /// where the other form can miss $b$ by a rounding error, and $b - a$ cannot overflow.
     fn interpolate(&self, other: &Self, fraction: T) -> Result<Self, ControlError> {
-        let value = *self + fraction * (*other - *self);
+        let value = (T::ONE - fraction) * *self + fraction * *other;
         if value.is_finite() {
             Ok(value)
         } else {
@@ -80,15 +84,17 @@ impl<T: Real> Interpolate<T> for T {
 /// A gain schedule: values at $N$ breakpoints of a scheduling variable, interpolated linearly.
 ///
 /// ```math
-/// v(\sigma) = v_i + \frac{\sigma - \sigma_i}{\sigma_{i+1} - \sigma_i} (v_{i+1} - v_i),
-/// \qquad \sigma_i \le \sigma \le \sigma_{i+1}
+/// v(\sigma) = (1 - \lambda) v_i + \lambda v_{i+1}, \qquad
+/// \lambda = \frac{\sigma - \sigma_i}{\sigma_{i+1} - \sigma_i}, \qquad
+/// \sigma_i \le \sigma \le \sigma_{i+1}
 /// ```
 ///
 /// Outside the table the value is held at the nearest end, so the schedule never extrapolates.
 ///
 /// # Invariant
 ///
-/// $N \ge 1$, and the breakpoints $\sigma_i$ are finite and strictly increasing.
+/// $N \ge 1$, the breakpoints $\sigma_i$ are finite and strictly increasing, and the values
+/// $v_i$ are finite.
 ///
 /// # Examples
 ///
@@ -128,7 +134,7 @@ impl<T: Real, V: Interpolate<T> + Copy, const N: usize> Schedule<T, V, N> {
     ///
     /// # Errors
     ///
-    /// [`ControlError::NonFinite`] if a breakpoint is NaN or $\pm\infty$, and
+    /// [`ControlError::NonFinite`] if a breakpoint or value is NaN or $\pm\infty$, and
     /// [`ControlError::InvalidParameter`] if $N = 0$ or the breakpoints are not strictly
     /// increasing.
     ///
@@ -140,10 +146,16 @@ impl<T: Real, V: Interpolate<T> + Copy, const N: usize> Schedule<T, V, N> {
     ///
     /// assert!(Schedule::new([0.0, 1.0], [5.0, 6.0]).is_ok());
     /// assert_eq!(Schedule::new([1.0, 1.0], [5.0, 6.0]), Err(ControlError::InvalidParameter));
+    /// assert_eq!(Schedule::new([0.0, 1.0], [5.0, f64::NAN]), Err(ControlError::NonFinite));
     /// ```
     pub fn new(breakpoints: [T; N], values: [V; N]) -> Result<Self, ControlError> {
         if !breakpoints.iter().all(|breakpoint| breakpoint.is_finite()) {
             return Err(ControlError::NonFinite);
+        }
+        // `evaluate` returns the end values as stored, so check them here. `Interpolate` reports
+        // a non-finite result as an error, and interpolating a value with itself returns it.
+        for value in &values {
+            value.interpolate(value, T::ZERO)?;
         }
         let increasing = breakpoints
             .windows(2)
@@ -270,9 +282,33 @@ mod tests {
             Schedule::new([1.0, 0.0], [1.0, 2.0]),
             Err(ControlError::InvalidParameter)
         );
-        let schedule = Schedule::new([0.0, 1.0], [-f64::MAX, f64::MAX]).unwrap();
-        assert_eq!(schedule.evaluate(0.5), Err(ControlError::NonFinite));
+        let schedule = Schedule::new([0.0, 1.0], [-1.0, 1.0]).unwrap();
         assert_eq!(schedule.evaluate(f64::INFINITY), Err(ControlError::NonFinite));
+    }
+
+    #[test]
+    fn rejects_non_finite_values() {
+        // Past the last breakpoint (or with a single one) the stored value is returned as is,
+        // so a NaN or infinity there would otherwise come back as `Ok`.
+        assert_eq!(Schedule::new([0.0, 1.0], [1.0, f64::NAN]), Err(ControlError::NonFinite));
+        assert_eq!(
+            Schedule::new([0.0, 1.0], [f64::NEG_INFINITY, 1.0]),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(Schedule::new([0.0], [f64::INFINITY]), Err(ControlError::NonFinite));
+    }
+
+    #[test]
+    fn exact_at_breakpoints_and_for_large_values() {
+        // a + 1·(b - a) misses b for these, by one rounding error.
+        let schedule = Schedule::new([0.0, 1.0, 2.0], [0.1, 0.45, 0.001]).unwrap();
+        assert_eq!(schedule.evaluate(1.0).unwrap(), 0.45);
+        assert_eq!(schedule.evaluate(2.0).unwrap(), 0.001);
+        // b - a overflows here, but the interpolated values are all finite.
+        let schedule = Schedule::new([0.0, 1.0], [-f64::MAX, f64::MAX]).unwrap();
+        assert_eq!(schedule.evaluate(0.0).unwrap(), -f64::MAX);
+        assert_eq!(schedule.evaluate(0.5).unwrap(), 0.0);
+        assert_eq!(schedule.evaluate(1.0).unwrap(), f64::MAX);
     }
 
     #[test]
