@@ -13,16 +13,18 @@ rust-version.workspace = true
 
 [features]
 default = ["std"]
-# `std` implies `alloc`; `alloc` will enable dynamically sized (`Dyn`) plants and controllers.
-# Both are empty until the first controller lands; they exist now so downstream feature
-# selections never break.
-std = ["alloc"]
-alloc = []
+# `std` implies `alloc`. `alloc` is reserved for dynamically sized (`Dyn`) plants and
+# controllers, which come after the static-size tier 2 work.
+std = ["alloc", "nalgebra/std"]
+alloc = ["nalgebra/alloc"]
 # Transcendental float math (`Real::sqrt`, `exp`, `tan`) on `no_std` targets. With `std` the
 # standard library's versions are used instead.
-libm = ["dep:libm"]
+libm = ["dep:libm", "nalgebra/libm"]
 
 [dependencies]
+# Linear algebra for tier 2 and up. Public API: matrices appear in signatures, so this is pinned
+# to the same minor version as `estimate` (0.35). Static (`SMatrix`) sizes only for now.
+nalgebra = { version = "0.35", default-features = false }
 # Pure-Rust libm port, maintained by the Rust project. Internal only: not in the public API.
 libm = { version = "0.2", optional = true, default-features = false }
 
