@@ -31,15 +31,15 @@ clippy-default:
 
 # clippy (no_std)
 clippy-no-std:
-    cargo clippy --workspace --exclude regulate-sim --all-targets --no-default-features
+    cargo clippy --workspace --all-targets --no-default-features
 
 # clippy (no_std + alloc)
 clippy-no-std-alloc:
-    cargo clippy --workspace --exclude regulate-sim --all-targets --no-default-features --features alloc
+    cargo clippy --workspace --all-targets --no-default-features --features alloc
 
 # clippy (no_std + libm)
 clippy-no-std-libm:
-    cargo clippy --workspace --exclude regulate-sim --all-targets --no-default-features --features libm
+    cargo clippy --workspace --all-targets --no-default-features --features libm
 
 # test (unit tests, property tests and doctests)
 test:

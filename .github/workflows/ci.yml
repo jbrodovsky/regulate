@@ -43,14 +43,12 @@ jobs:
         include:
           - name: default
             flags: ""
-          # regulate-sim needs std and depends on regulate's default features. Cargo unifies
-          # features across the workspace, so it is excluded here or it would turn std back on.
           - name: no_std
-            flags: --exclude regulate-sim --no-default-features
+            flags: --no-default-features
           - name: no_std + alloc
-            flags: --exclude regulate-sim --no-default-features --features alloc
+            flags: --no-default-features --features alloc
           - name: no_std + libm
-            flags: --exclude regulate-sim --no-default-features --features libm
+            flags: --no-default-features --features libm
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned toolchain

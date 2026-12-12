@@ -6,9 +6,12 @@ the two crates are meant to feel like one stack.
 
 ## Resolved
 
-1. **Workspace shape (inherited):** a `no_std` core crate (`regulate`), an unpublished
-   desktop crate built on top of it (`regulate-sim`), and `xtask` for repository tooling. The
-   same lint policy, doc-comment template, CI jobs and `justfile` as `estimate`.
+1. **Workspace shape:** one `no_std` core crate (`regulate`) and `xtask` for repository
+   tooling, with the same lint policy, doc-comment template, CI jobs and `justfile` as
+   `estimate`. There is no separate simulator crate (dropped 2026-12-12): plant models and
+   step-response metrics live in the core as `regulate::plants` and `regulate::metrics`,
+   generic over `Real` and allocation-free like everything else. Users implement
+   `plants::Plant` for their own models; the module ships a few canonical ones.
 2. **Errors (inherited):** one non-generic `ControlError` (`Copy`, `Eq`, `#[non_exhaustive]`,
    payloads only `usize`), so signatures stay `Result<_, ControlError>`. New variants land with
    the controller that returns them.

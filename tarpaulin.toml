@@ -5,15 +5,14 @@
 # only by a doctest shows as uncovered, so don't chase it with duplicate unit tests unless the
 # branch matters (an error path, the unchanged-on-Err contract).
 #
-# Not measured: `xtask` (dev tooling) and `regulate-sim` (unpublished desktop simulator, checked
-# by running its examples once it has some).
+# Not measured: `xtask` (dev tooling).
 
 [coverage]
 # LLVM source-based coverage: more accurate than ptrace, and works on stable.
 engine = "Llvm"
 packages = ["regulate"]
 # Tarpaulin maps coverage onto every workspace source it sees; count only the core.
-exclude-files = ["regulate-sim/*", "xtask/*"]
+exclude-files = ["xtask/*"]
 # Html for reading locally and as a CI artifact, Lcov for editors and services, Stdout for the log.
 out = ["Html", "Lcov", "Stdout"]
 output-dir = "target/coverage"

@@ -15,8 +15,8 @@
 //! A first-order lag driven by a unit step reaches $1 - e^{-1}$ after one time constant:
 //!
 //! ```
-//! use regulate_sim::plant::{rk4_step, FirstOrderLag, Plant};
-//! # use regulate_sim::regulate::ControlError;
+//! use regulate::plants::{rk4_step, FirstOrderLag, Plant};
+//! # use regulate::ControlError;
 //!
 //! let plant = FirstOrderLag::new(1.0, 0.5)?;
 //! let mut state = [0.0];
@@ -27,21 +27,21 @@
 //! # Ok::<(), ControlError>(())
 //! ```
 
-use regulate::ControlError;
+use crate::{ControlError, Real};
 
 /// A continuous-time SISO plant $\dot{x} = f(x, u)$, $y = h(x)$ with $N$ states.
 ///
 /// # Examples
 ///
 /// ```
-/// use regulate_sim::plant::{DoubleIntegrator, Plant};
+/// use regulate::plants::{DoubleIntegrator, Plant};
 ///
 /// let plant = DoubleIntegrator;
 /// // State [position, velocity]; a unit force accelerates it at 1 m/s².
 /// assert_eq!(plant.derivative(&[0.0, 2.0], 1.0), [2.0, 1.0]);
 /// assert_eq!(plant.output(&[3.0, 2.0]), 3.0);
 /// ```
-pub trait Plant<const N: usize> {
+pub trait Plant<T: Real, const N: usize> {
     /// Returns the state derivative $\dot{x} = f(x, u)$.
     ///
     /// # Arguments
@@ -56,14 +56,14 @@ pub trait Plant<const N: usize> {
     /// # Examples
     ///
     /// ```
-    /// use regulate_sim::plant::{FirstOrderLag, Plant};
-    /// # use regulate_sim::regulate::ControlError;
+    /// use regulate::plants::{FirstOrderLag, Plant};
+    /// # use regulate::ControlError;
     ///
     /// let plant = FirstOrderLag::new(2.0, 0.5)?;
     /// assert_eq!(plant.derivative(&[0.0], 1.0), [4.0]);
     /// # Ok::<(), ControlError>(())
     /// ```
-    fn derivative(&self, state: &[f64; N], input: f64) -> [f64; N];
+    fn derivative(&self, state: &[T; N], input: T) -> [T; N];
 
     /// Returns the measured output $y = h(x)$.
     ///
@@ -78,14 +78,14 @@ pub trait Plant<const N: usize> {
     /// # Examples
     ///
     /// ```
-    /// use regulate_sim::plant::{FirstOrderLag, Plant};
-    /// # use regulate_sim::regulate::ControlError;
+    /// use regulate::plants::{FirstOrderLag, Plant};
+    /// # use regulate::ControlError;
     ///
     /// let plant = FirstOrderLag::new(2.0, 0.5)?;
     /// assert_eq!(plant.output(&[0.25]), 0.25);
     /// # Ok::<(), ControlError>(())
     /// ```
-    fn output(&self, state: &[f64; N]) -> f64;
+    fn output(&self, state: &[T; N]) -> T;
 }
 
 /// Advances a plant by one time step with fourth-order Runge-Kutta, holding the input constant.
@@ -114,38 +114,40 @@ pub trait Plant<const N: usize> {
 /// RK4 is exact for a double integrator under a constant force:
 ///
 /// ```
-/// use regulate_sim::plant::{rk4_step, DoubleIntegrator};
+/// use regulate::plants::{rk4_step, DoubleIntegrator};
 ///
 /// let state = rk4_step(&DoubleIntegrator, &[0.0, 0.0], 2.0, 1.0);
 /// assert_eq!(state, [1.0, 2.0]);
 /// ```
-pub fn rk4_step<P: Plant<N>, const N: usize>(plant: &P, state: &[f64; N], input: f64, time_step: f64) -> [f64; N] {
-    let half_step = 0.5 * time_step;
+pub fn rk4_step<T: Real, P: Plant<T, N>, const N: usize>(plant: &P, state: &[T; N], input: T, time_step: T) -> [T; N] {
+    let half_step = T::HALF * time_step;
+    let two = T::ONE + T::ONE;
+    let sixth_step = time_step / (two + two + two);
     let k1 = plant.derivative(state, input);
     let k2 = plant.derivative(&add_scaled(state, &k1, half_step), input);
     let k3 = plant.derivative(&add_scaled(state, &k2, half_step), input);
     let k4 = plant.derivative(&add_scaled(state, &k3, time_step), input);
     let mut next = *state;
     for ((((value, d1), d2), d3), d4) in next.iter_mut().zip(k1).zip(k2).zip(k3).zip(k4) {
-        *value += time_step / 6.0 * (d1 + 2.0 * d2 + 2.0 * d3 + d4);
+        *value += sixth_step * (d1 + two * d2 + two * d3 + d4);
     }
     next
 }
 
 /// Returns $x + s v$ element-wise.
-fn add_scaled<const N: usize>(state: &[f64; N], rate: &[f64; N], scale: f64) -> [f64; N] {
+fn add_scaled<T: Real, const N: usize>(state: &[T; N], rate: &[T; N], scale: T) -> [T; N] {
     let mut result = *state;
-    for (value, derivative) in result.iter_mut().zip(rate) {
+    for (value, &derivative) in result.iter_mut().zip(rate) {
         *value += scale * derivative;
     }
     result
 }
 
 /// Returns `Ok(value)` if it is finite and strictly positive.
-fn positive(value: f64) -> Result<f64, ControlError> {
+fn positive<T: Real>(value: T) -> Result<T, ControlError> {
     if !value.is_finite() {
         Err(ControlError::NonFinite)
-    } else if value <= 0.0 {
+    } else if value <= T::ZERO {
         Err(ControlError::InvalidParameter)
     } else {
         Ok(value)
@@ -153,10 +155,10 @@ fn positive(value: f64) -> Result<f64, ControlError> {
 }
 
 /// Returns `Ok(value)` if it is finite and not negative.
-fn non_negative(value: f64) -> Result<f64, ControlError> {
+fn non_negative<T: Real>(value: T) -> Result<T, ControlError> {
     if !value.is_finite() {
         Err(ControlError::NonFinite)
-    } else if value < 0.0 {
+    } else if value < T::ZERO {
         Err(ControlError::InvalidParameter)
     } else {
         Ok(value)
@@ -170,20 +172,20 @@ fn non_negative(value: f64) -> Result<f64, ControlError> {
 /// # Examples
 ///
 /// ```
-/// use regulate_sim::plant::{FirstOrderLag, Plant};
-/// # use regulate_sim::regulate::ControlError;
+/// use regulate::plants::{FirstOrderLag, Plant};
+/// # use regulate::ControlError;
 ///
 /// let plant = FirstOrderLag::new(1.0, 2.0)?;
 /// assert_eq!(plant.derivative(&[1.0], 1.0), [0.0]);
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FirstOrderLag {
-    gain: f64,
-    time_constant: f64,
+pub struct FirstOrderLag<T: Real> {
+    gain: T,
+    time_constant: T,
 }
 
-impl FirstOrderLag {
+impl<T: Real> FirstOrderLag<T> {
     /// Creates a first-order lag.
     ///
     /// # Arguments
@@ -203,13 +205,13 @@ impl FirstOrderLag {
     /// # Examples
     ///
     /// ```
-    /// use regulate_sim::plant::FirstOrderLag;
-    /// use regulate_sim::regulate::ControlError;
+    /// use regulate::plants::FirstOrderLag;
+    /// use regulate::ControlError;
     ///
     /// assert!(FirstOrderLag::new(1.0, 0.5).is_ok());
     /// assert_eq!(FirstOrderLag::new(1.0, 0.0), Err(ControlError::InvalidParameter));
     /// ```
-    pub fn new(gain: f64, time_constant: f64) -> Result<Self, ControlError> {
+    pub fn new(gain: T, time_constant: T) -> Result<Self, ControlError> {
         if !gain.is_finite() {
             return Err(ControlError::NonFinite);
         }
@@ -220,13 +222,13 @@ impl FirstOrderLag {
     }
 }
 
-impl Plant<1> for FirstOrderLag {
-    fn derivative(&self, state: &[f64; 1], input: f64) -> [f64; 1] {
+impl<T: Real> Plant<T, 1> for FirstOrderLag<T> {
+    fn derivative(&self, state: &[T; 1], input: T) -> [T; 1] {
         let [output] = *state;
         [(self.gain * input - output) / self.time_constant]
     }
 
-    fn output(&self, state: &[f64; 1]) -> f64 {
+    fn output(&self, state: &[T; 1]) -> T {
         state[0]
     }
 }
@@ -238,8 +240,8 @@ impl Plant<1> for FirstOrderLag {
 /// # Examples
 ///
 /// ```
-/// use regulate_sim::plant::{MassSpringDamper, Plant};
-/// # use regulate_sim::regulate::ControlError;
+/// use regulate::plants::{MassSpringDamper, Plant};
+/// # use regulate::ControlError;
 ///
 /// let plant = MassSpringDamper::new(2.0, 0.5, 8.0)?;
 /// // At rest, displaced 1 m: the spring pulls back at k/m = 4 m/s².
@@ -247,13 +249,13 @@ impl Plant<1> for FirstOrderLag {
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct MassSpringDamper {
-    mass: f64,
-    damping: f64,
-    stiffness: f64,
+pub struct MassSpringDamper<T: Real> {
+    mass: T,
+    damping: T,
+    stiffness: T,
 }
 
-impl MassSpringDamper {
+impl<T: Real> MassSpringDamper<T> {
     /// Creates a mass-spring-damper.
     ///
     /// # Arguments
@@ -274,13 +276,13 @@ impl MassSpringDamper {
     /// # Examples
     ///
     /// ```
-    /// use regulate_sim::plant::MassSpringDamper;
-    /// use regulate_sim::regulate::ControlError;
+    /// use regulate::plants::MassSpringDamper;
+    /// use regulate::ControlError;
     ///
     /// assert!(MassSpringDamper::new(1.0, 0.2, 4.0).is_ok());
     /// assert_eq!(MassSpringDamper::new(0.0, 0.2, 4.0), Err(ControlError::InvalidParameter));
     /// ```
-    pub fn new(mass: f64, damping: f64, stiffness: f64) -> Result<Self, ControlError> {
+    pub fn new(mass: T, damping: T, stiffness: T) -> Result<Self, ControlError> {
         Ok(Self {
             mass: positive(mass)?,
             damping: non_negative(damping)?,
@@ -289,14 +291,14 @@ impl MassSpringDamper {
     }
 }
 
-impl Plant<2> for MassSpringDamper {
-    fn derivative(&self, state: &[f64; 2], input: f64) -> [f64; 2] {
+impl<T: Real> Plant<T, 2> for MassSpringDamper<T> {
+    fn derivative(&self, state: &[T; 2], input: T) -> [T; 2] {
         let [position, velocity] = *state;
         let acceleration = (input - self.damping * velocity - self.stiffness * position) / self.mass;
         [velocity, acceleration]
     }
 
-    fn output(&self, state: &[f64; 2]) -> f64 {
+    fn output(&self, state: &[T; 2]) -> T {
         state[0]
     }
 }
@@ -308,20 +310,20 @@ impl Plant<2> for MassSpringDamper {
 /// # Examples
 ///
 /// ```
-/// use regulate_sim::plant::{DoubleIntegrator, Plant};
+/// use regulate::plants::{DoubleIntegrator, Plant};
 ///
 /// assert_eq!(DoubleIntegrator.derivative(&[0.0, 1.0], -1.0), [1.0, -1.0]);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DoubleIntegrator;
 
-impl Plant<2> for DoubleIntegrator {
-    fn derivative(&self, state: &[f64; 2], input: f64) -> [f64; 2] {
+impl<T: Real> Plant<T, 2> for DoubleIntegrator {
+    fn derivative(&self, state: &[T; 2], input: T) -> [T; 2] {
         let [_, velocity] = *state;
         [velocity, input]
     }
 
-    fn output(&self, state: &[f64; 2]) -> f64 {
+    fn output(&self, state: &[T; 2]) -> T {
         state[0]
     }
 }
@@ -338,8 +340,8 @@ impl Plant<2> for DoubleIntegrator {
 /// # Examples
 ///
 /// ```
-/// use regulate_sim::plant::{DcMotor, Plant};
-/// # use regulate_sim::regulate::ControlError;
+/// use regulate::plants::{DcMotor, Plant};
+/// # use regulate::ControlError;
 ///
 /// let motor = DcMotor::new(0.01, 0.1, 0.01, 1.0, 0.5)?;
 /// // At rest, 1 V drives current up at V / L = 2 A/s.
@@ -347,15 +349,15 @@ impl Plant<2> for DoubleIntegrator {
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DcMotor {
-    inertia: f64,
-    friction: f64,
-    motor_constant: f64,
-    resistance: f64,
-    inductance: f64,
+pub struct DcMotor<T: Real> {
+    inertia: T,
+    friction: T,
+    motor_constant: T,
+    resistance: T,
+    inductance: T,
 }
 
-impl DcMotor {
+impl<T: Real> DcMotor<T> {
     /// Creates a DC motor.
     ///
     /// # Arguments
@@ -379,19 +381,13 @@ impl DcMotor {
     /// # Examples
     ///
     /// ```
-    /// use regulate_sim::plant::DcMotor;
-    /// use regulate_sim::regulate::ControlError;
+    /// use regulate::plants::DcMotor;
+    /// use regulate::ControlError;
     ///
     /// assert!(DcMotor::new(0.01, 0.1, 0.01, 1.0, 0.5).is_ok());
     /// assert_eq!(DcMotor::new(0.01, 0.1, 0.01, 1.0, 0.0), Err(ControlError::InvalidParameter));
     /// ```
-    pub fn new(
-        inertia: f64,
-        friction: f64,
-        motor_constant: f64,
-        resistance: f64,
-        inductance: f64,
-    ) -> Result<Self, ControlError> {
+    pub fn new(inertia: T, friction: T, motor_constant: T, resistance: T, inductance: T) -> Result<Self, ControlError> {
         Ok(Self {
             inertia: positive(inertia)?,
             friction: non_negative(friction)?,
@@ -410,28 +406,28 @@ impl DcMotor {
     /// # Examples
     ///
     /// ```
-    /// use regulate_sim::plant::DcMotor;
-    /// # use regulate_sim::regulate::ControlError;
+    /// use regulate::plants::DcMotor;
+    /// # use regulate::ControlError;
     ///
     /// let motor = DcMotor::new(0.01, 0.0, 0.5, 1.0, 0.5)?;
     /// assert_eq!(motor.dc_gain(), 2.0);
     /// # Ok::<(), ControlError>(())
     /// ```
-    pub fn dc_gain(&self) -> f64 {
-        let back_emf_damping = self.motor_constant.powi(2);
+    pub fn dc_gain(&self) -> T {
+        let back_emf_damping = self.motor_constant * self.motor_constant;
         self.motor_constant / (self.resistance * self.friction + back_emf_damping)
     }
 }
 
-impl Plant<2> for DcMotor {
-    fn derivative(&self, state: &[f64; 2], input: f64) -> [f64; 2] {
+impl<T: Real> Plant<T, 2> for DcMotor<T> {
+    fn derivative(&self, state: &[T; 2], input: T) -> [T; 2] {
         let [speed, current] = *state;
         let angular_acceleration = (self.motor_constant * current - self.friction * speed) / self.inertia;
         let current_rate = (input - self.resistance * current - self.motor_constant * speed) / self.inductance;
         [angular_acceleration, current_rate]
     }
 
-    fn output(&self, state: &[f64; 2]) -> f64 {
+    fn output(&self, state: &[T; 2]) -> T {
         state[0]
     }
 }
@@ -440,7 +436,7 @@ impl Plant<2> for DcMotor {
 mod tests {
     use super::*;
 
-    fn simulate<P: Plant<N>, const N: usize>(
+    fn simulate<P: Plant<f64, N>, const N: usize>(
         plant: &P,
         mut state: [f64; N],
         input: f64,

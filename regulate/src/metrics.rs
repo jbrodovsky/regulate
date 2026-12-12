@@ -15,8 +15,8 @@
 //! # Examples
 //!
 //! ```
-//! use regulate_sim::metrics::{step_metrics, StepConfig};
-//! # use regulate_sim::regulate::ControlError;
+//! use regulate::metrics::{step_metrics, StepConfig};
+//! # use regulate::ControlError;
 //!
 //! // A first-order lag y = 1 - e^{-t}, sampled every millisecond for 10 s.
 //! let times: Vec<f64> = (0..=10_000).map(|k| f64::from(k) * 1e-3).collect();
@@ -29,7 +29,7 @@
 //! # Ok::<(), ControlError>(())
 //! ```
 
-use regulate::ControlError;
+use crate::{ControlError, Real};
 
 /// Thresholds for [`step_metrics`], as fractions of the step size $y_\infty - y_0$.
 ///
@@ -38,22 +38,32 @@ use regulate::ControlError;
 /// # Examples
 ///
 /// ```
-/// use regulate_sim::metrics::StepConfig;
+/// use regulate::metrics::StepConfig;
 ///
 /// let five_percent = StepConfig { settling_band: 0.05, ..StepConfig::default() };
 /// assert_eq!(five_percent.rise_start, 0.1);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct StepConfig {
+pub struct StepConfig<T: Real> {
     /// Where the rise starts, as a fraction of the step. Default 0.1.
-    pub rise_start: f64,
+    pub rise_start: T,
     /// Where the rise ends, as a fraction of the step. Default 0.9.
-    pub rise_end: f64,
+    pub rise_end: T,
     /// Half-width of the settling band, as a fraction of the step. Default 0.02.
-    pub settling_band: f64,
+    pub settling_band: T,
 }
 
-impl Default for StepConfig {
+impl Default for StepConfig<f64> {
+    fn default() -> Self {
+        Self {
+            rise_start: 0.1,
+            rise_end: 0.9,
+            settling_band: 0.02,
+        }
+    }
+}
+
+impl Default for StepConfig<f32> {
     fn default() -> Self {
         Self {
             rise_start: 0.1,
@@ -68,26 +78,26 @@ impl Default for StepConfig {
 /// # Examples
 ///
 /// ```
-/// use regulate_sim::metrics::{step_metrics, StepConfig};
-/// # use regulate_sim::regulate::ControlError;
+/// use regulate::metrics::{step_metrics, StepConfig};
+/// # use regulate::ControlError;
 ///
-/// let metrics = step_metrics(&[0.0, 1.0, 2.0, 3.0], &[0.0, 1.5, 0.9, 1.0], 1.0, &StepConfig::default())?;
+/// let metrics = step_metrics(&[0.0_f64, 1.0, 2.0, 3.0], &[0.0, 1.5, 0.9, 1.0], 1.0, &StepConfig::default())?;
 /// assert!((metrics.overshoot - 0.5).abs() < 1e-12);
 /// assert_eq!(metrics.steady_state_error, 0.0);
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct StepMetrics {
+pub struct StepMetrics<T: Real> {
     /// Time from the rise start to the rise end, in seconds, interpolated between samples.
-    pub rise_time: f64,
+    pub rise_time: T,
     /// Peak overshoot past the final value, as a fraction of the step ($0.1$ is 10%).
-    pub overshoot: f64,
+    pub overshoot: T,
     /// Time after which the response stays in the settling band, in seconds.
     ///
     /// Measured from the first sample.
-    pub settling_time: f64,
+    pub settling_time: T,
     /// The setpoint minus the final value, $r - y_\infty$.
-    pub steady_state_error: f64,
+    pub steady_state_error: T,
 }
 
 /// Computes the step-response metrics of a sampled response.
@@ -115,41 +125,41 @@ pub struct StepMetrics {
 /// # Examples
 ///
 /// ```
-/// use regulate_sim::metrics::{step_metrics, StepConfig};
-/// use regulate_sim::regulate::ControlError;
+/// use regulate::metrics::{step_metrics, StepConfig};
+/// use regulate::ControlError;
 ///
 /// let flat = step_metrics(&[0.0, 1.0], &[1.0, 1.0], 1.0, &StepConfig::default());
 /// assert_eq!(flat, Err(ControlError::InvalidParameter));
 /// ```
-pub fn step_metrics(
-    times: &[f64],
-    outputs: &[f64],
-    setpoint: f64,
-    config: &StepConfig,
-) -> Result<StepMetrics, ControlError> {
+pub fn step_metrics<T: Real>(
+    times: &[T],
+    outputs: &[T],
+    setpoint: T,
+    config: &StepConfig<T>,
+) -> Result<StepMetrics<T>, ControlError> {
     validate(times, outputs, setpoint, config)?;
     let (Some(&initial), Some(&final_value)) = (outputs.first(), outputs.last()) else {
         return Err(ControlError::InvalidParameter);
     };
     let step = final_value - initial;
-    if step == 0.0 {
+    if step == T::ZERO {
         return Err(ControlError::InvalidParameter);
     }
-    let normalized = |output: f64| (output - initial) / step;
+    let normalized = |output: T| (output - initial) / step;
     let peak = outputs
         .iter()
         .map(|&output| normalized(output))
-        .fold(f64::NEG_INFINITY, f64::max);
+        .fold(T::ZERO, Real::max);
     Ok(StepMetrics {
         rise_time: rise_time(times, outputs, &normalized, config),
-        overshoot: (peak - 1.0).max(0.0),
+        overshoot: Real::max(peak - T::ONE, T::ZERO),
         settling_time: settling_time(times, outputs, &normalized, config.settling_band),
         steady_state_error: setpoint - final_value,
     })
 }
 
 /// Checks lengths, finiteness, time ordering and thresholds.
-fn validate(times: &[f64], outputs: &[f64], setpoint: f64, config: &StepConfig) -> Result<(), ControlError> {
+fn validate<T: Real>(times: &[T], outputs: &[T], setpoint: T, config: &StepConfig<T>) -> Result<(), ControlError> {
     if times.len() != outputs.len() {
         return Err(ControlError::DimensionMismatch {
             expected: times.len(),
@@ -168,10 +178,10 @@ fn validate(times: &[f64], outputs: &[f64], setpoint: f64, config: &StepConfig) 
     let increasing = times
         .windows(2)
         .all(|pair| matches!(pair, [earlier, later] if later > earlier));
-    let valid_config = 0.0 < config.rise_start
+    let valid_config = T::ZERO < config.rise_start
         && config.rise_start < config.rise_end
-        && config.rise_end <= 1.0
-        && config.settling_band > 0.0;
+        && config.rise_end <= T::ONE
+        && config.settling_band > T::ZERO;
     if times.len() < 2 || !increasing || !valid_config {
         return Err(ControlError::InvalidParameter);
     }
@@ -179,16 +189,16 @@ fn validate(times: &[f64], outputs: &[f64], setpoint: f64, config: &StepConfig) 
 }
 
 /// Returns the time between the first crossings of the rise start and rise end.
-fn rise_time(times: &[f64], outputs: &[f64], normalized: &impl Fn(f64) -> f64, config: &StepConfig) -> f64 {
+fn rise_time<T: Real>(times: &[T], outputs: &[T], normalized: &impl Fn(T) -> T, config: &StepConfig<T>) -> T {
     // The last sample has z = 1 and both levels are at most 1, so both crossings exist; the
     // fallback only keeps this total.
-    let crossing = |level| first_crossing(times, outputs, normalized, level).unwrap_or(0.0);
+    let crossing = |level| first_crossing(times, outputs, normalized, level).unwrap_or(T::ZERO);
     crossing(config.rise_end) - crossing(config.rise_start)
 }
 
 /// Returns the time the normalized response first reaches `level`, interpolated linearly
 /// between the two samples that straddle it.
-fn first_crossing(times: &[f64], outputs: &[f64], normalized: &impl Fn(f64) -> f64, level: f64) -> Option<f64> {
+fn first_crossing<T: Real>(times: &[T], outputs: &[T], normalized: &impl Fn(T) -> T, level: T) -> Option<T> {
     times
         .windows(2)
         .zip(outputs.windows(2))
@@ -201,7 +211,7 @@ fn first_crossing(times: &[f64], outputs: &[f64], normalized: &impl Fn(f64) -> f
                 Some(*before_time)
             } else if after >= level {
                 let fraction = (level - before) / (after - before);
-                Some(before_time + fraction * (after_time - before_time))
+                Some(*before_time + fraction * (*after_time - *before_time))
             } else {
                 None
             }
@@ -210,13 +220,13 @@ fn first_crossing(times: &[f64], outputs: &[f64], normalized: &impl Fn(f64) -> f
 
 /// Returns the time, from the first sample, of the first sample after the last one outside
 /// the band $\lvert z - 1 \rvert > \text{band}$.
-fn settling_time(times: &[f64], outputs: &[f64], normalized: &impl Fn(f64) -> f64, band: f64) -> f64 {
-    let start = times.first().copied().unwrap_or(0.0);
+fn settling_time<T: Real>(times: &[T], outputs: &[T], normalized: &impl Fn(T) -> T, band: T) -> T {
+    let start = times.first().copied().unwrap_or(T::ZERO);
     let last_outside = outputs
         .iter()
-        .rposition(|&output| (normalized(output) - 1.0).abs() > band);
+        .rposition(|&output| Real::abs(normalized(output) - T::ONE) > band);
     let settled_index = last_outside.map_or(0, |index| index.saturating_add(1));
-    times.get(settled_index).map_or(start, |time| time - start)
+    times.get(settled_index).map_or(start, |&time| time - start)
 }
 
 #[cfg(test)]
