@@ -42,6 +42,7 @@ use crate::{ControlError, Controller, OutputLimits, Real};
 /// assert_eq!(hover.rate, 0.0);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PhaseState<T: Real> {
     /// The value $y$.
     pub value: T,
@@ -67,6 +68,7 @@ impl<T: Real> PhaseState<T> {
 /// assert!(config.boundary_layer > 0.0);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SlidingModeConfig<T: Real> {
     /// The surface slope $\lambda > 0$, in 1/s; on the surface the error decays as $e^{-\lambda t}$.
     pub surface_slope: T,
@@ -337,6 +339,7 @@ mod indi {
     /// let measured = IndiMeasurement { acceleration: Vector1::new(0.2_f64), actuator: Vector1::new(0.4) };
     /// assert_eq!(measured.actuator[0], 0.4);
     /// ```
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     #[derive(Debug, Clone, Copy, PartialEq)]
     pub struct IndiMeasurement<T: Real + RealField, const N: usize> {
         /// The measured (usually filtered) acceleration $\dot{x}_0$, in SI units of the controlled axes.

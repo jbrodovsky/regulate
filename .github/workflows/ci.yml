@@ -49,6 +49,8 @@ jobs:
             flags: --no-default-features --features alloc
           - name: no_std + libm
             flags: --no-default-features --features libm
+          - name: serde
+            flags: --features serde
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned toolchain
@@ -67,6 +69,7 @@ jobs:
         run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      - run: cargo test -p regulate --features serde
 
   coverage:
     name: coverage (tarpaulin)
@@ -164,3 +167,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # No std on the target, so any accidental std use in the core fails to link here.
       - run: cargo build -p regulate --no-default-features --features libm --target thumbv7em-none-eabihf
+      - run: cargo build -p regulate --no-default-features --features libm,serde --target thumbv7em-none-eabihf

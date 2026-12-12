@@ -37,9 +37,34 @@ use crate::{ControlError, Real};
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(
+        try_from = "OutputLimitsFields<T>",
+        bound(deserialize = "T: serde::Deserialize<'de>")
+    )
+)]
 pub struct OutputLimits<T: Real> {
     lower: T,
     upper: T,
+}
+
+/// The serialized fields of [`OutputLimits`], checked by its constructor on the way in.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct OutputLimitsFields<T> {
+    lower: T,
+    upper: T,
+}
+
+#[cfg(feature = "serde")]
+impl<T: Real> TryFrom<OutputLimitsFields<T>> for OutputLimits<T> {
+    type Error = ControlError;
+
+    fn try_from(fields: OutputLimitsFields<T>) -> Result<Self, ControlError> {
+        Self::new(fields.lower, fields.upper)
+    }
 }
 
 impl<T: Real> OutputLimits<T> {

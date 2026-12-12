@@ -44,6 +44,7 @@ use crate::{ControlError, Real};
 /// assert_eq!(five_percent.rise_start, 0.1);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct StepConfig<T: Real> {
     /// Where the rise starts, as a fraction of the step. Default 0.1.
     pub rise_start: T,
@@ -87,6 +88,7 @@ impl Default for StepConfig<f32> {
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct StepMetrics<T: Real> {
     /// Time from the rise start to the rise end, in seconds, interpolated between samples.
     pub rise_time: T,

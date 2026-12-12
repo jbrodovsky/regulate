@@ -61,8 +61,14 @@ the two crates are meant to feel like one stack.
     with it). We wait for upstream 1.0 rather than wrapping nalgebra in our own types; #36 tracks
     it. Using mature 0.x crates before 1.0 is fine. If nalgebra stays 0.x, pinning one specific
     minor version and declaring 1.0 is the fallback, decided then. Internal-only dependencies
-    (`libm`) and dev-dependencies (`proptest`) do not count. Every new dependency is justified in
+    (`libm`) and dev-dependencies (`proptest`) do not count. `serde` (optional, behind the
+    `serde` feature) is public but already 1.0. Every new dependency is justified in
     its PR and, if public, recorded here.
+13. **Serialization** (#31): an optional `serde` feature derives `Serialize`/`Deserialize` for
+    gains, limits and configuration structs. Types with invariants (`OutputLimits`,
+    `pid::Gains`, `loops::Feedforward`) deserialize through their constructors, so an invalid
+    file is an error, not an invalid value. Controllers themselves (internal state) are not
+    serializable yet.
 
 ## Open
 

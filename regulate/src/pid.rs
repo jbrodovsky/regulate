@@ -60,10 +60,33 @@ use crate::{ControlError, Controller, OutputLimits, Real};
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "GainsFields<T>", bound(deserialize = "T: serde::Deserialize<'de>"))
+)]
 pub struct Gains<T: Real> {
     proportional: T,
     integral: T,
     derivative: T,
+}
+
+/// The serialized fields of [`Gains`], checked by its constructor on the way in.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct GainsFields<T> {
+    proportional: T,
+    integral: T,
+    derivative: T,
+}
+
+#[cfg(feature = "serde")]
+impl<T: Real> TryFrom<GainsFields<T>> for Gains<T> {
+    type Error = ControlError;
+
+    fn try_from(fields: GainsFields<T>) -> Result<Self, ControlError> {
+        Self::parallel(fields.proportional, fields.integral, fields.derivative)
+    }
 }
 
 impl<T: Real> Gains<T> {
@@ -247,6 +270,7 @@ impl<T: Real> Interpolate<T> for Gains<T> {
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AntiWindup<T: Real> {
     /// Conditional integration, the default.
     ///

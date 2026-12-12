@@ -29,8 +29,9 @@ use syn::{
 const CRATES: [(&str, &str); 1] = [("regulate", "regulate/src/lib.rs")];
 
 /// Crates allowed to appear in `regulate`'s public API (design.md decision 12). nalgebra is
-/// re-exported; simba, num-traits, num-complex, approx and typenum come with its types.
-const APPROVED_API_CRATES: [&str; 10] = [
+/// re-exported; simba, num-traits, num-complex, approx and typenum come with its types. serde
+/// (whose traits live in `serde_core`) is 1.0 and appears only with the `serde` feature.
+const APPROVED_API_CRATES: [&str; 12] = [
     "regulate",
     "core",
     "alloc",
@@ -41,6 +42,8 @@ const APPROVED_API_CRATES: [&str; 10] = [
     "num_complex",
     "approx",
     "typenum",
+    "serde",
+    "serde_core",
 ];
 
 /// Primitive types, whose inherent or trait items appear as `f64::abs` in a listing.

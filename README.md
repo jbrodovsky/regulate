@@ -78,8 +78,8 @@ Feature flags:
 | `std`       | on      | `std` support (implies `alloc`)                             |
 | `alloc`     | on      | `Dyn` dimensions                                            |
 | `libm`      | off     | float math for `no_std` targets                             |
+| `serde`     | off     | serialize gains, limits and configs (validated on load)     |
 | `estimate`  | off     | LQG and estimate-fed controllers (planned, tier 2)          |
-| `serde`     | off     | serialization of gains and controller state (planned)       |
 
 **Enforcement:** clippy denies `unwrap`, `expect`, `panic`, unchecked indexing, lossy `as` casts and unchecked integer arithmetic in the core, and `unsafe` is forbidden workspace-wide.
 

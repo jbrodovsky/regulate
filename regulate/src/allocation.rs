@@ -208,6 +208,7 @@ fn clamp_all<T: Real + RealField, const M: usize>(command: &mut SVector<T, M>, l
 /// };
 /// assert!(config.priority > 0.0);
 /// ```
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WlsConfig<T: Real + RealField, const N: usize, const M: usize> {
     /// The diagonal of $W_\nu$: how much each virtual axis's error matters.
