@@ -10,6 +10,8 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- `loops::Schedule`: a fixed-size gain schedule, linearly interpolated and held at its ends,
+  over any `loops::Interpolate` value (scalars and `pid::Gains`). `Pid::set_gains` applies it.
 - `pid::Pid`: discrete PID in parallel or ideal form (`pid::Gains`), derivative on measurement
   with a first-order derivative filter, and output limits. Built with `Pid::new` or
   `Pid::builder`.

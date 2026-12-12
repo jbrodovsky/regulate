@@ -1,8 +1,284 @@
-//! Loop structures (tier 1, planned): cascaded loops, feedforward and gain scheduling.
+//! Loop structures (tier 1): gain scheduling; cascaded loops and feedforward are planned.
 //!
 //! Cascades connect an outer controller's output to an inner controller's setpoint, with
 //! limits passed down so the inner loop's saturation stops the outer integrator. Feedforward adds
-//! a model-based term $u_{\text{ff}}(r, \dot{r})$ to any feedback law. Gain scheduling
+//! a model-based term $u_{\text{ff}}(r, \dot{r})$ to a feedback law. Gain scheduling
 //! interpolates controller parameters over a scheduling variable such as airspeed or altitude.
 //!
-//! Nothing is implemented yet.
+//! A [`Schedule`] is a fixed-size table, so it needs no allocation. It is applied by a plain
+//! function call each step, for example `pid.set_gains(schedule.evaluate(airspeed)?)`.
+//!
+//! # Examples
+//!
+//! ```
+//! use regulate::loops::Schedule;
+//! use regulate::ControlError;
+//!
+//! // A proportional gain that falls with airspeed.
+//! let schedule = Schedule::new([20.0, 40.0, 80.0], [2.0, 1.0, 0.5])?;
+//! assert_eq!(schedule.evaluate(30.0)?, 1.5);
+//! assert_eq!(schedule.evaluate(100.0)?, 0.5); // clamped at the last breakpoint
+//! # Ok::<(), ControlError>(())
+//! ```
+
+use crate::{ControlError, Real};
+
+/// A value that can be linearly interpolated, such as a gain or a set of PID gains.
+///
+/// # For implementors
+///
+/// Return [`ControlError::NonFinite`] rather than a value with a NaN or $\pm\infty$ in it.
+///
+/// # Examples
+///
+/// ```
+/// use regulate::loops::Interpolate;
+/// use regulate::ControlError;
+///
+/// assert_eq!(2.0_f64.interpolate(&4.0, 0.25)?, 2.5);
+/// # Ok::<(), ControlError>(())
+/// ```
+pub trait Interpolate<T: Real>: Sized {
+    /// Returns $a + \lambda (b - a)$, a fraction $\lambda$ of the way from `self` to `other`.
+    ///
+    /// # Arguments
+    ///
+    /// * `other` - The end point $b$.
+    /// * `fraction` - $\lambda \in [0, 1]$.
+    ///
+    /// # Returns
+    ///
+    /// The interpolated value.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if the result is NaN or $\pm\infty$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::Interpolate;
+    /// use regulate::ControlError;
+    ///
+    /// assert_eq!(1.0_f32.interpolate(&3.0, 0.5)?, 2.0);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    fn interpolate(&self, other: &Self, fraction: T) -> Result<Self, ControlError>;
+}
+
+impl<T: Real> Interpolate<T> for T {
+    fn interpolate(&self, other: &Self, fraction: T) -> Result<Self, ControlError> {
+        let value = *self + fraction * (*other - *self);
+        if value.is_finite() {
+            Ok(value)
+        } else {
+            Err(ControlError::NonFinite)
+        }
+    }
+}
+
+/// A gain schedule: values at $N$ breakpoints of a scheduling variable, interpolated linearly.
+///
+/// ```math
+/// v(\sigma) = v_i + \frac{\sigma - \sigma_i}{\sigma_{i+1} - \sigma_i} (v_{i+1} - v_i),
+/// \qquad \sigma_i \le \sigma \le \sigma_{i+1}
+/// ```
+///
+/// Outside the table the value is held at the nearest end, so the schedule never extrapolates.
+///
+/// # Invariant
+///
+/// $N \ge 1$, and the breakpoints $\sigma_i$ are finite and strictly increasing.
+///
+/// # Examples
+///
+/// Scheduling PID gains over altitude:
+///
+/// ```
+/// use regulate::loops::Schedule;
+/// use regulate::pid::Gains;
+/// use regulate::ControlError;
+///
+/// let schedule = Schedule::new(
+///     [0.0_f64, 1_000.0],
+///     [Gains::parallel(2.0, 0.4, 0.0)?, Gains::parallel(4.0, 0.8, 0.0)?],
+/// )?;
+/// let gains = schedule.evaluate(500.0)?;
+/// assert_eq!(gains.proportional(), 3.0);
+/// assert!((gains.integral() - 0.6).abs() < 1e-12);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Schedule<T: Real, V, const N: usize> {
+    breakpoints: [T; N],
+    values: [V; N],
+}
+
+impl<T: Real, V: Interpolate<T> + Copy, const N: usize> Schedule<T, V, N> {
+    /// Creates a schedule from breakpoints and the values at them.
+    ///
+    /// # Arguments
+    ///
+    /// * `breakpoints` - The scheduling-variable values $\sigma_i$, strictly increasing.
+    /// * `values` - The value $v_i$ at each breakpoint.
+    ///
+    /// # Returns
+    ///
+    /// The schedule.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if a breakpoint is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if $N = 0$ or the breakpoints are not strictly
+    /// increasing.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::Schedule;
+    /// use regulate::ControlError;
+    ///
+    /// assert!(Schedule::new([0.0, 1.0], [5.0, 6.0]).is_ok());
+    /// assert_eq!(Schedule::new([1.0, 1.0], [5.0, 6.0]), Err(ControlError::InvalidParameter));
+    /// ```
+    pub fn new(breakpoints: [T; N], values: [V; N]) -> Result<Self, ControlError> {
+        if !breakpoints.iter().all(|breakpoint| breakpoint.is_finite()) {
+            return Err(ControlError::NonFinite);
+        }
+        let increasing = breakpoints
+            .windows(2)
+            .all(|pair| matches!(pair, [lower, upper] if upper > lower));
+        if N == 0 || !increasing {
+            return Err(ControlError::InvalidParameter);
+        }
+        Ok(Self { breakpoints, values })
+    }
+
+    /// Returns the breakpoints $\sigma_i$.
+    ///
+    /// # Returns
+    ///
+    /// The breakpoints.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::Schedule;
+    /// # use regulate::ControlError;
+    ///
+    /// assert_eq!(Schedule::new([0.0, 1.0], [5.0, 6.0])?.breakpoints(), &[0.0, 1.0]);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn breakpoints(&self) -> &[T; N] {
+        &self.breakpoints
+    }
+
+    /// Returns the values $v_i$ at the breakpoints.
+    ///
+    /// # Returns
+    ///
+    /// The values.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::Schedule;
+    /// # use regulate::ControlError;
+    ///
+    /// assert_eq!(Schedule::new([0.0, 1.0], [5.0, 6.0])?.values(), &[5.0, 6.0]);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn values(&self) -> &[V; N] {
+        &self.values
+    }
+
+    /// Returns the scheduled value at $\sigma$, held at the ends of the table.
+    ///
+    /// # Arguments
+    ///
+    /// * `variable` - The scheduling variable $\sigma$.
+    ///
+    /// # Returns
+    ///
+    /// $v(\sigma)$.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if $\sigma$ is NaN or $\pm\infty$, or the interpolated value
+    /// would be.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::Schedule;
+    /// use regulate::ControlError;
+    ///
+    /// let schedule = Schedule::new([0.0, 10.0], [0.0, 1.0])?;
+    /// assert_eq!(schedule.evaluate(2.5)?, 0.25);
+    /// assert_eq!(schedule.evaluate(-5.0)?, 0.0);
+    /// assert_eq!(schedule.evaluate(f64::NAN), Err(ControlError::NonFinite));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn evaluate(&self, variable: T) -> Result<V, ControlError> {
+        if !variable.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        let segments = self.breakpoints.windows(2).zip(self.values.windows(2));
+        for (breakpoint_pair, value_pair) in segments {
+            if let ([lower, upper], [start, end]) = (breakpoint_pair, value_pair)
+                && variable <= *upper
+            {
+                let fraction = Real::max(variable - *lower, T::ZERO) / (*upper - *lower);
+                return start.interpolate(end, fraction);
+            }
+        }
+        self.values.last().copied().ok_or(ControlError::InvalidParameter)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interpolates_and_clamps() {
+        let schedule = Schedule::new([0.0, 1.0, 3.0], [0.0, 10.0, 30.0]).unwrap();
+        assert_eq!(schedule.evaluate(-1.0).unwrap(), 0.0);
+        assert_eq!(schedule.evaluate(0.0).unwrap(), 0.0);
+        assert_eq!(schedule.evaluate(0.5).unwrap(), 5.0);
+        assert_eq!(schedule.evaluate(1.0).unwrap(), 10.0);
+        assert_eq!(schedule.evaluate(2.0).unwrap(), 20.0);
+        assert_eq!(schedule.evaluate(3.0).unwrap(), 30.0);
+        assert_eq!(schedule.evaluate(9.0).unwrap(), 30.0);
+    }
+
+    #[test]
+    fn single_breakpoint_is_constant() {
+        let schedule = Schedule::new([5.0_f32], [2.0]).unwrap();
+        assert_eq!(schedule.evaluate(-100.0).unwrap(), 2.0);
+        assert_eq!(schedule.evaluate(100.0).unwrap(), 2.0);
+    }
+
+    #[test]
+    fn rejects_bad_tables_and_inputs() {
+        assert_eq!(
+            Schedule::<f64, f64, 0>::new([], []),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(Schedule::new([0.0, f64::NAN], [1.0, 2.0]), Err(ControlError::NonFinite));
+        assert_eq!(
+            Schedule::new([1.0, 0.0], [1.0, 2.0]),
+            Err(ControlError::InvalidParameter)
+        );
+        let schedule = Schedule::new([0.0, 1.0], [-f64::MAX, f64::MAX]).unwrap();
+        assert_eq!(schedule.evaluate(0.5), Err(ControlError::NonFinite));
+        assert_eq!(schedule.evaluate(f64::INFINITY), Err(ControlError::NonFinite));
+    }
+
+    #[test]
+    fn accessors() {
+        let schedule = Schedule::new([0.0, 1.0], [5.0, 6.0]).unwrap();
+        assert_eq!(schedule.breakpoints(), &[0.0, 1.0]);
+        assert_eq!(schedule.values(), &[5.0, 6.0]);
+    }
+}
