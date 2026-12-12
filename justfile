@@ -23,7 +23,7 @@ fmt-fix:
     cargo fmt --all
 
 # clippy: the full feature matrix.
-clippy: clippy-default clippy-no-std clippy-no-std-alloc clippy-no-std-libm
+clippy: clippy-default clippy-no-std clippy-no-std-alloc clippy-no-std-libm clippy-serde
 
 # clippy (default)
 clippy-default:
@@ -41,9 +41,14 @@ clippy-no-std-alloc:
 clippy-no-std-libm:
     cargo clippy --workspace --all-targets --no-default-features --features libm
 
+# clippy (serde)
+clippy-serde:
+    cargo clippy --workspace --all-targets --features serde
+
 # test (unit tests, property tests and doctests)
 test:
     cargo test --workspace
+    cargo test -p regulate --features serde
 
 # coverage: unit and property tests of the core, gated at 90% (tarpaulin.toml). Report in
 # target/coverage/tarpaulin-report.html. Needs `cargo install cargo-tarpaulin`.
@@ -71,3 +76,4 @@ user-guide:
 # bare metal (thumbv7em-none-eabihf): any std use in the core fails to link.
 bare-metal:
     cargo build -p regulate --no-default-features --features libm --target thumbv7em-none-eabihf
+    cargo build -p regulate --no-default-features --features libm,serde --target thumbv7em-none-eabihf

@@ -10,6 +10,8 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- `serde` feature: `Serialize`/`Deserialize` for gains, limits and configs; validated types
+  deserialize through their constructors.
 - `allocation`: `pseudo_inverse`, `redistributed_pseudo_inverse` and box-constrained
   `weighted_least_squares` (active set, `WlsConfig`); needs `std` or `libm`.
 - `nonlinear::Indi`: incremental nonlinear dynamic inversion $u = u_0 + G^{-1}(\nu - \dot x_0)$

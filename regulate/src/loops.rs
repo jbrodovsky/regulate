@@ -97,9 +97,31 @@ impl<T: Real> Interpolate<T> for T {
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(
+    feature = "serde",
+    serde(try_from = "FeedforwardFields<T>", bound(deserialize = "T: serde::Deserialize<'de>"))
+)]
 pub struct Feedforward<T: Real> {
     setpoint_gain: T,
     rate_gain: T,
+}
+
+/// The serialized fields of [`Feedforward`], checked by its constructor on the way in.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct FeedforwardFields<T> {
+    setpoint_gain: T,
+    rate_gain: T,
+}
+
+#[cfg(feature = "serde")]
+impl<T: Real> TryFrom<FeedforwardFields<T>> for Feedforward<T> {
+    type Error = ControlError;
+
+    fn try_from(fields: FeedforwardFields<T>) -> Result<Self, ControlError> {
+        Self::new(fields.setpoint_gain, fields.rate_gain)
+    }
 }
 
 impl<T: Real> Feedforward<T> {

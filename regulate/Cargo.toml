@@ -20,6 +20,9 @@ alloc = ["nalgebra/alloc"]
 # Transcendental float math (`Real::sqrt`, `exp`, `tan`) on `no_std` targets. With `std` the
 # standard library's versions are used instead.
 libm = ["dep:libm", "nalgebra/libm"]
+# Serialize and deserialize gains, limits and configuration structs (tuning files). Types with
+# invariants deserialize through their constructors, so an invalid file is an error.
+serde = ["dep:serde", "nalgebra/serde-serialize-no-std"]
 
 [dependencies]
 # Linear algebra for tier 2 and up. Public API: matrices appear in signatures, so this is pinned
@@ -27,11 +30,16 @@ libm = ["dep:libm", "nalgebra/libm"]
 nalgebra = { version = "0.35", default-features = false }
 # Pure-Rust libm port, maintained by the Rust project. Internal only: not in the public API.
 libm = { version = "0.2", optional = true, default-features = false }
+# Optional, behind `serde`. 1.0 and ubiquitous, so it does not gate our 1.0 (design.md
+# decision 12). Public API when enabled: the derived impls.
+serde = { version = "1", optional = true, default-features = false, features = ["derive"] }
 
 [dev-dependencies]
 # Property-based tests of the safety contract (bounded, finite, unchanged on error, no windup).
 # Dev-only: never in the published dependency tree.
 proptest = "1"
+# Round-trip tests of the `serde` feature. Dev-only.
+serde_json = "1"
 
 [lints]
 workspace = true
