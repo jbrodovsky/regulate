@@ -10,6 +10,8 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- Criterion benchmarks (`cargo bench -p regulate`) and docs/benchmarks.md with desktop timings
+  and the embedded cycle-count method.
 - `serde` feature: `Serialize`/`Deserialize` for gains, limits and configs; validated types
   deserialize through their constructors.
 - `allocation`: `pseudo_inverse`, `redistributed_pseudo_inverse` and box-constrained

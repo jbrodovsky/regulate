@@ -11,6 +11,11 @@ categories.workspace = true
 keywords.workspace = true
 rust-version.workspace = true
 
+# Benchmarks live in benches/ (criterion); libtest's bench harness on the lib would reject
+# criterion's command-line options.
+[lib]
+bench = false
+
 [features]
 default = ["std"]
 # `std` implies `alloc`. `alloc` is reserved for dynamically sized (`Dyn`) plants and
@@ -40,6 +45,14 @@ serde = { version = "1", optional = true, default-features = false, features = [
 proptest = "1"
 # Round-trip tests of the `serde` feature. Dev-only.
 serde_json = "1"
+# Desktop timing benchmarks (`cargo bench`). Dev-only.
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "controllers"
+harness = false
+# Benchmarks use std, `linear` and `allocation`.
+required-features = ["std"]
 
 [lints]
 workspace = true
