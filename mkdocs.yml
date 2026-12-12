@@ -60,3 +60,4 @@ extra_css:
 nav:
   - Home: index.md
   - Design decisions: design.md
+  - Benchmarks: benchmarks.md
