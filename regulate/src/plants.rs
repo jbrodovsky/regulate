@@ -229,7 +229,8 @@ impl<T: Real> Plant<T, 1> for FirstOrderLag<T> {
     }
 
     fn output(&self, state: &[T; 1]) -> T {
-        state[0]
+        let [output] = *state;
+        output
     }
 }
 
@@ -299,7 +300,8 @@ impl<T: Real> Plant<T, 2> for MassSpringDamper<T> {
     }
 
     fn output(&self, state: &[T; 2]) -> T {
-        state[0]
+        let [position, _] = *state;
+        position
     }
 }
 
@@ -324,7 +326,8 @@ impl<T: Real> Plant<T, 2> for DoubleIntegrator {
     }
 
     fn output(&self, state: &[T; 2]) -> T {
-        state[0]
+        let [position, _] = *state;
+        position
     }
 }
 
@@ -428,7 +431,8 @@ impl<T: Real> Plant<T, 2> for DcMotor<T> {
     }
 
     fn output(&self, state: &[T; 2]) -> T {
-        state[0]
+        let [speed, _] = *state;
+        speed
     }
 }
 

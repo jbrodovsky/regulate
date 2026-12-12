@@ -7,8 +7,8 @@
 //! u_k = \kappa(r_k, y_k, \Delta t_k;\ \text{state}_{k-1})
 //! ```
 //!
-//! Generic code (cascades, gain schedules, the simulator) is written against this trait with
-//! static dispatch; there is no `dyn Controller`.
+//! Generic code (cascades, gain schedules, closed-loop simulations) is written against this trait
+//! with static dispatch; there is no `dyn Controller`.
 //!
 //! # Examples
 //!

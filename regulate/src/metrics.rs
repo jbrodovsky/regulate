@@ -117,7 +117,8 @@ pub struct StepMetrics<T: Real> {
 /// # Errors
 ///
 /// - [`ControlError::DimensionMismatch`] if `times` and `outputs` differ in length.
-/// - [`ControlError::NonFinite`] if any input is NaN or $\pm\infty$.
+/// - [`ControlError::NonFinite`] if any input is NaN or $\pm\infty$, or the samples are so far
+///   apart that a difference between them, and so a metric, would overflow.
 /// - [`ControlError::InvalidParameter`] if there are fewer than two samples, the times are not
 ///   strictly increasing, the response does not move ($y_\infty = y_0$), or the thresholds are
 ///   not $0 < \text{start} < \text{end} \le 1$ and $\text{band} > 0$.
@@ -142,6 +143,9 @@ pub fn step_metrics<T: Real>(
         return Err(ControlError::InvalidParameter);
     };
     let step = final_value - initial;
+    if !step.is_finite() {
+        return Err(ControlError::NonFinite);
+    }
     if step == T::ZERO {
         return Err(ControlError::InvalidParameter);
     }
@@ -150,12 +154,25 @@ pub fn step_metrics<T: Real>(
         .iter()
         .map(|&output| normalized(output))
         .fold(T::ZERO, Real::max);
-    Ok(StepMetrics {
+    let metrics = StepMetrics {
         rise_time: rise_time(times, outputs, &normalized, config),
         overshoot: Real::max(peak - T::ONE, T::ZERO),
         settling_time: settling_time(times, outputs, &normalized, config.settling_band),
         steady_state_error: setpoint - final_value,
-    })
+    };
+    let all_finite = [
+        metrics.rise_time,
+        metrics.overshoot,
+        metrics.settling_time,
+        metrics.steady_state_error,
+    ]
+    .iter()
+    .all(|value| value.is_finite());
+    if all_finite {
+        Ok(metrics)
+    } else {
+        Err(ControlError::NonFinite)
+    }
 }
 
 /// Checks lengths, finiteness, time ordering and thresholds.
@@ -310,6 +327,31 @@ mod tests {
         assert_eq!(
             step_metrics(&[0.0, 1.0], &[0.0, 1.0], 1.0, &reversed),
             Err(ControlError::InvalidParameter)
+        );
+    }
+
+    #[test]
+    fn overflowing_differences_are_non_finite() {
+        let config = StepConfig::default();
+        // Finite samples whose step y_inf - y_0 overflows.
+        assert_eq!(
+            step_metrics(&[0.0, 1.0], &[-f64::MAX, f64::MAX], 1.0, &config),
+            Err(ControlError::NonFinite)
+        );
+        // A finite step, but a peak whose distance from y_0 overflows.
+        assert_eq!(
+            step_metrics(&[0.0, 1.0, 2.0], &[-f64::MAX, f64::MAX, -0.5 * f64::MAX], 1.0, &config),
+            Err(ControlError::NonFinite)
+        );
+        // Settling time measured across a time span that overflows.
+        assert_eq!(
+            step_metrics(&[-f64::MAX, 0.0, f64::MAX], &[0.0, 2.0, 1.0], 1.0, &config),
+            Err(ControlError::NonFinite)
+        );
+        // r - y_inf overflows.
+        assert_eq!(
+            step_metrics(&[0.0, 1.0], &[0.0, -f64::MAX], f64::MAX, &config),
+            Err(ControlError::NonFinite)
         );
     }
 }
