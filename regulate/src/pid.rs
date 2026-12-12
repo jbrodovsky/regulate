@@ -1,24 +1,30 @@
 //! PID control (tier 1).
 //!
 //! A discrete PID controller with derivative on measurement, a first-order filter on the
-//! derivative term, and output limits. With tracking error $e_k = r_k - y_k$:
+//! derivative term, output and rate limits, anti-windup and bumpless transfer. With tracking
+//! error $e_k = r_k - y_k$:
 //!
 //! ```math
 //! \begin{aligned}
 //! I_k &= I_{k-1} + k_i e_k \Delta t_k \\
 //! D_k &= \frac{T_f D_{k-1} + (y_k - y_{k-1})}{T_f + \Delta t_k} \\
-//! u_k &= \operatorname{clamp}\left(k_p e_k + I_k - k_d D_k,\ u_{\min},\ u_{\max}\right)
+//! v_k &= k_p e_k + I_k - k_d D_k \\
+//! u_k &= \operatorname{clamp}\left(
+//!     \operatorname{clamp}(v_k,\ u_{k-1} - R \Delta t_k,\ u_{k-1} + R \Delta t_k),
+//!     \ u_{\min},\ u_{\max}\right)
 //! \end{aligned}
 //! ```
 //!
 //! $D_k$ is the backward-Euler discretization of the filter $T_f \dot{D} + D = \dot{y}$, so a
 //! filter time constant $T_f = 0$ gives the raw finite difference. The derivative acts on the
 //! measurement, not the error, so a setpoint step does not kick the output. The first update
-//! after construction or [`reset`](crate::Controller::reset) has no previous measurement, and
-//! its derivative term is zero.
+//! after construction or [`reset`](crate::Controller::reset) has no previous measurement or
+//! command, so its derivative term is zero and its rate limit is skipped.
 //!
+//! When $u_k \ne v_k$ the output is saturated, and the [`AntiWindup`] scheme corrects $I_k$.
 //! The integrator accumulates $k_i e \Delta t$ rather than $e \Delta t$, so changing $k_i$ on
-//! the fly does not bump the output.
+//! the fly does not bump the output, and [`Pid::track`] back-solves it while another source
+//! drives the actuator, so switching back to automatic is bumpless.
 //!
 //! # Examples
 //!
@@ -212,6 +218,49 @@ impl<T: Real> Gains<T> {
     }
 }
 
+/// How the integrator is kept from winding up while the output saturates.
+///
+/// Saturation here means the final command $u_k$ (after output and rate limits) differs from
+/// the unsaturated law $v_k = k_p e_k + I_k - k_d D_k$.
+///
+/// # Examples
+///
+/// ```
+/// use regulate::pid::{AntiWindup, Gains, Pid};
+/// use regulate::{ControlError, OutputLimits};
+///
+/// let pid = Pid::builder(Gains::parallel(1.0, 1.0, 0.0)?, OutputLimits::symmetric(1.0)?)
+///     .anti_windup(AntiWindup::BackCalculation { tracking_time: 0.5 })
+///     .build()?;
+/// assert_eq!(pid.anti_windup(), AntiWindup::BackCalculation { tracking_time: 0.5 });
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum AntiWindup<T: Real> {
+    /// Conditional integration, the default.
+    ///
+    /// While the output saturates and the error would drive it further into saturation, the
+    /// integrator holds its value.
+    #[default]
+    Clamping,
+    /// Back-calculation with tracking time constant $T_t$, in seconds.
+    ///
+    /// The saturation excess bleeds the integrator off:
+    ///
+    /// ```math
+    /// I_k = I_{k-1} + k_i e_k \Delta t_k + \frac{\Delta t_k}{T_t + \Delta t_k} (u_k - v_k)
+    /// ```
+    ///
+    /// The factor $\Delta t / (T_t + \Delta t)$ is the backward-Euler form of $\Delta t / T_t$:
+    /// the two agree for $\Delta t \ll T_t$, and unlike the forward form it never overcorrects,
+    /// so the integrator stays stable for any time step. A common choice is
+    /// $T_t = \sqrt{T_i T_d}$.
+    BackCalculation {
+        /// The tracking time constant $T_t > 0$, in seconds.
+        tracking_time: T,
+    },
+}
+
 /// Builds a [`Pid`] with non-default settings.
 ///
 /// # Examples
@@ -222,8 +271,10 @@ impl<T: Real> Gains<T> {
 ///
 /// let pid = Pid::builder(Gains::parallel(1.0, 0.5, 0.1)?, OutputLimits::symmetric(5.0)?)
 ///     .derivative_filter(0.02)
+///     .rate_limit(10.0)
 ///     .build()?;
 /// assert_eq!(pid.derivative_filter(), 0.02);
+/// assert_eq!(pid.rate_limit(), Some(10.0));
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -231,6 +282,8 @@ pub struct PidBuilder<T: Real> {
     gains: Gains<T>,
     limits: OutputLimits<T>,
     derivative_filter: T,
+    rate_limit: Option<T>,
+    anti_windup: AntiWindup<T>,
 }
 
 impl<T: Real> PidBuilder<T> {
@@ -262,6 +315,66 @@ impl<T: Real> PidBuilder<T> {
         self
     }
 
+    /// Limits how fast the command may change, $\lvert u_k - u_{k-1} \rvert \le R \Delta t_k$.
+    ///
+    /// The default is no rate limit. The first update after construction or a reset has no
+    /// previous command, so only the output limits apply to it.
+    ///
+    /// # Arguments
+    ///
+    /// * `max_rate` - $R > 0$, in output units per second, checked by [`build`](Self::build).
+    ///
+    /// # Returns
+    ///
+    /// The builder.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::pid::{Gains, Pid};
+    /// use regulate::{ControlError, Controller, OutputLimits};
+    ///
+    /// let mut pid = Pid::builder(Gains::parallel(1.0_f64, 0.0, 0.0)?, OutputLimits::symmetric(10.0)?)
+    ///     .rate_limit(2.0)
+    ///     .build()?;
+    /// assert_eq!(pid.update(&0.0, &0.0, 0.1)?, 0.0);
+    /// // The law asks for 5, but the command may only move 2·0.1 per step.
+    /// assert!((pid.update(&5.0, &0.0, 0.1)? - 0.2).abs() < 1e-12);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    #[must_use]
+    pub const fn rate_limit(mut self, max_rate: T) -> Self {
+        self.rate_limit = Some(max_rate);
+        self
+    }
+
+    /// Chooses the anti-windup scheme. The default is [`AntiWindup::Clamping`].
+    ///
+    /// # Arguments
+    ///
+    /// * `scheme` - The scheme, checked by [`build`](Self::build).
+    ///
+    /// # Returns
+    ///
+    /// The builder.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::pid::{AntiWindup, Gains, Pid};
+    /// use regulate::{ControlError, OutputLimits};
+    ///
+    /// let builder = Pid::builder(Gains::parallel(1.0, 1.0, 0.0)?, OutputLimits::symmetric(1.0)?);
+    /// let scheme = AntiWindup::BackCalculation { tracking_time: 0.0 };
+    /// assert_eq!(builder.anti_windup(scheme).build(), Err(ControlError::InvalidParameter));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    #[must_use]
+    pub const fn anti_windup(mut self, scheme: AntiWindup<T>) -> Self {
+        self.anti_windup = scheme;
+        self
+    }
+
     /// Validates the settings and builds the controller.
     ///
     /// # Returns
@@ -270,8 +383,8 @@ impl<T: Real> PidBuilder<T> {
     ///
     /// # Errors
     ///
-    /// [`ControlError::NonFinite`] if $T_f$ is NaN or $\pm\infty$, and
-    /// [`ControlError::InvalidParameter`] if $T_f < 0$.
+    /// [`ControlError::NonFinite`] if $T_f$, $R$ or $T_t$ is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if $T_f < 0$, $R \le 0$ or $T_t \le 0$.
     ///
     /// # Examples
     ///
@@ -284,19 +397,42 @@ impl<T: Real> PidBuilder<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub fn build(self) -> Result<Pid<T>, ControlError> {
-        if !self.derivative_filter.is_finite() {
-            return Err(ControlError::NonFinite);
+        check_non_negative(self.derivative_filter)?;
+        if let Some(max_rate) = self.rate_limit {
+            check_positive(max_rate)?;
         }
-        if self.derivative_filter < T::ZERO {
-            return Err(ControlError::InvalidParameter);
+        if let AntiWindup::BackCalculation { tracking_time } = self.anti_windup {
+            check_positive(tracking_time)?;
         }
         Ok(Pid {
             gains: self.gains,
             limits: self.limits,
             derivative_filter: self.derivative_filter,
+            rate_limit: self.rate_limit,
+            anti_windup: self.anti_windup,
             state: State::default(),
         })
     }
+}
+
+/// Checks that a parameter is finite and not negative.
+fn check_non_negative<T: Real>(value: T) -> Result<(), ControlError> {
+    if !value.is_finite() {
+        return Err(ControlError::NonFinite);
+    }
+    if value < T::ZERO {
+        return Err(ControlError::InvalidParameter);
+    }
+    Ok(())
+}
+
+/// Checks that a parameter is finite and strictly positive.
+fn check_positive<T: Real>(value: T) -> Result<(), ControlError> {
+    check_non_negative(value)?;
+    if value == T::ZERO {
+        return Err(ControlError::InvalidParameter);
+    }
+    Ok(())
 }
 
 /// The controller's memory between updates.
@@ -308,11 +444,22 @@ struct State<T: Real> {
     filtered_derivative: T,
     /// The previous measurement $y_{k-1}$, `None` before the first update.
     previous_measurement: Option<T>,
+    /// The previous command $u_{k-1}$, `None` before the first update.
+    previous_output: Option<T>,
+}
+
+/// The parts of one step of the law, before anti-windup.
+struct Terms<T> {
+    error: T,
+    /// $k_p e_k - k_d D_k$: everything except the integral.
+    proportional_and_derivative: T,
+    filtered_derivative: T,
 }
 
 /// A discrete PID controller with derivative on measurement, a filter and output limits.
 ///
-/// See the [module docs](self) for the control law.
+/// See the [module docs](self) for the control law, and [`Pid::builder`] for the derivative
+/// filter, rate limit and anti-windup scheme.
 ///
 /// # Examples
 ///
@@ -337,11 +484,15 @@ pub struct Pid<T: Real> {
     gains: Gains<T>,
     limits: OutputLimits<T>,
     derivative_filter: T,
+    rate_limit: Option<T>,
+    anti_windup: AntiWindup<T>,
     state: State<T>,
 }
 
 impl<T: Real> Pid<T> {
-    /// Creates a PID controller with no derivative filter.
+    /// Creates a PID controller with default settings.
+    ///
+    /// The defaults are no derivative filter, no rate limit, and [`AntiWindup::Clamping`].
     ///
     /// # Arguments
     ///
@@ -367,6 +518,8 @@ impl<T: Real> Pid<T> {
             gains,
             limits,
             derivative_filter: T::ZERO,
+            rate_limit: None,
+            anti_windup: AntiWindup::Clamping,
             state: State::default(),
         }
     }
@@ -398,6 +551,8 @@ impl<T: Real> Pid<T> {
             gains,
             limits,
             derivative_filter: T::ZERO,
+            rate_limit: None,
+            anti_windup: AntiWindup::Clamping,
         }
     }
 
@@ -461,6 +616,116 @@ impl<T: Real> Pid<T> {
         self.derivative_filter
     }
 
+    /// Returns the rate limit $R$, in output units per second, if one is set.
+    ///
+    /// # Returns
+    ///
+    /// $R$, or `None`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::pid::{Gains, Pid};
+    /// use regulate::{ControlError, OutputLimits};
+    ///
+    /// let pid = Pid::new(Gains::parallel(1.0, 0.0, 0.0)?, OutputLimits::symmetric(1.0)?);
+    /// assert_eq!(pid.rate_limit(), None);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn rate_limit(&self) -> Option<T> {
+        self.rate_limit
+    }
+
+    /// Returns the anti-windup scheme.
+    ///
+    /// # Returns
+    ///
+    /// The scheme.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::pid::{AntiWindup, Gains, Pid};
+    /// use regulate::{ControlError, OutputLimits};
+    ///
+    /// let pid = Pid::new(Gains::parallel(1.0, 1.0, 0.0)?, OutputLimits::symmetric(1.0)?);
+    /// assert_eq!(pid.anti_windup(), AntiWindup::Clamping);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn anti_windup(&self) -> AntiWindup<T> {
+        self.anti_windup
+    }
+
+    /// Follows a command applied by someone else, so a later switch to automatic is bumpless.
+    ///
+    /// Call it every step while the loop is in manual (or driven by another controller). It
+    /// updates the derivative filter and back-solves the integrator so the law would have
+    /// produced the applied command:
+    ///
+    /// ```math
+    /// I_k = u_k - k_p e_k + k_d D_k
+    /// ```
+    ///
+    /// The applied command is clamped to the output limits first, since the actuator cannot
+    /// exceed them either. The next [`update`](Controller::update) then starts from $u_k$.
+    ///
+    /// With $k_i = 0$ nothing integrates afterwards, so $I_k$ stays as a fixed bias (a manual
+    /// reset) until the next `track` or [`reset`](Controller::reset). Only
+    /// [`AntiWindup::BackCalculation`] changes it, by bleeding it off while the output saturates.
+    ///
+    /// # Arguments
+    ///
+    /// * `setpoint` - The reference $r_k$.
+    /// * `measurement` - The measurement $y_k$.
+    /// * `applied_output` - The command $u_k$ actually sent to the actuator.
+    /// * `time_step` - The time $\Delta t_k$ since the previous call, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// `Ok(())` once the controller has taken on the applied command.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$ or the integrator would
+    /// be, and [`ControlError::InvalidParameter`] if `time_step` is not positive. The state is
+    /// unchanged on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::pid::{Gains, Pid};
+    /// use regulate::{ControlError, Controller, OutputLimits};
+    ///
+    /// let mut pid = Pid::new(Gains::parallel(2.0_f64, 1.0, 0.0)?, OutputLimits::symmetric(10.0)?);
+    /// // An operator holds the valve at 3 while the error is 0.5.
+    /// pid.track(1.0, 0.5, 3.0, 0.1)?;
+    /// // Back in automatic, the command continues from 3 instead of jumping to 2·0.5.
+    /// let command = pid.update(&1.0, &0.5, 0.1)?;
+    /// assert!((command - 3.05).abs() < 1e-12);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn track(&mut self, setpoint: T, measurement: T, applied_output: T, time_step: T) -> Result<(), ControlError> {
+        check_inputs(setpoint, measurement, time_step)?;
+        check_finite(&[applied_output])?;
+        let terms = self.terms(setpoint, measurement, time_step);
+        let output = self.limits.clamp(applied_output);
+        let integral = output - terms.proportional_and_derivative;
+        check_finite(&[integral, terms.filtered_derivative])?;
+        self.commit(integral, &terms, measurement, output);
+        Ok(())
+    }
+
+    /// Returns the error and the proportional and derivative terms of step $k$.
+    fn terms(&self, setpoint: T, measurement: T, time_step: T) -> Terms<T> {
+        let error = setpoint - measurement;
+        let filtered_derivative = self.filtered_derivative(measurement, time_step);
+        Terms {
+            error,
+            proportional_and_derivative: self.gains.proportional * error - self.gains.derivative * filtered_derivative,
+            filtered_derivative,
+        }
+    }
+
     /// Returns $D_k$, the filtered derivative of the measurement.
     fn filtered_derivative(&self, measurement: T, time_step: T) -> T {
         let Some(previous) = self.state.previous_measurement else {
@@ -469,17 +734,70 @@ impl<T: Real> Pid<T> {
         let filter = self.derivative_filter;
         (filter * self.state.filtered_derivative + (measurement - previous)) / (filter + time_step)
     }
+
+    /// Applies the rate limit around $u_{k-1}$, then the output limits.
+    fn saturate(&self, unsaturated: T, time_step: T) -> T {
+        let rate_limited = match (self.rate_limit, self.state.previous_output) {
+            (Some(max_rate), Some(previous)) => {
+                let max_change = max_rate * time_step;
+                Real::clamp(unsaturated, previous - max_change, previous + max_change)
+            }
+            _ => unsaturated,
+        };
+        self.limits.clamp(rate_limited)
+    }
+
+    /// Returns the integrator $I_k$ and command $u_k$ after anti-windup.
+    fn integrate(&self, terms: &Terms<T>, time_step: T) -> (T, T) {
+        let integral = self.state.integral + self.gains.integral * terms.error * time_step;
+        let unsaturated = terms.proportional_and_derivative + integral;
+        let output = self.saturate(unsaturated, time_step);
+        match self.anti_windup {
+            AntiWindup::Clamping => {
+                let excess = unsaturated - output;
+                let winding_up = self.gains.integral * terms.error * excess > T::ZERO;
+                if winding_up {
+                    let held = self.state.integral;
+                    let held_output = self.saturate(terms.proportional_and_derivative + held, time_step);
+                    (held, held_output)
+                } else {
+                    (integral, output)
+                }
+            }
+            AntiWindup::BackCalculation { tracking_time } => {
+                let bleed = (output - unsaturated) * time_step / (tracking_time + time_step);
+                (integral + bleed, output)
+            }
+        }
+    }
+
+    /// Writes the new state. Call only after every check has passed.
+    const fn commit(&mut self, integral: T, terms: &Terms<T>, measurement: T, output: T) {
+        self.state = State {
+            integral,
+            filtered_derivative: terms.filtered_derivative,
+            previous_measurement: Some(measurement),
+            previous_output: Some(output),
+        };
+    }
 }
 
 /// Checks that the inputs to an update are finite and the time step is positive.
 fn check_inputs<T: Real>(setpoint: T, measurement: T, time_step: T) -> Result<(), ControlError> {
-    if !(setpoint.is_finite() && measurement.is_finite() && time_step.is_finite()) {
-        return Err(ControlError::NonFinite);
-    }
+    check_finite(&[setpoint, measurement, time_step])?;
     if time_step <= T::ZERO {
         return Err(ControlError::InvalidParameter);
     }
     Ok(())
+}
+
+/// Returns [`ControlError::NonFinite`] if any value is NaN or $\pm\infty$.
+fn check_finite<T: Real>(values: &[T]) -> Result<(), ControlError> {
+    if values.iter().all(|value| value.is_finite()) {
+        Ok(())
+    } else {
+        Err(ControlError::NonFinite)
+    }
 }
 
 impl<T: Real> Controller for Pid<T> {
@@ -491,19 +809,12 @@ impl<T: Real> Controller for Pid<T> {
     fn update(&mut self, setpoint: &T, measurement: &T, time_step: T) -> Result<T, ControlError> {
         let (setpoint, measurement) = (*setpoint, *measurement);
         check_inputs(setpoint, measurement, time_step)?;
-        let error = setpoint - measurement;
-        let integral = self.state.integral + self.gains.integral * error * time_step;
-        let filtered_derivative = self.filtered_derivative(measurement, time_step);
-        let unclamped = self.gains.proportional * error + integral - self.gains.derivative * filtered_derivative;
-        if !(unclamped.is_finite() && integral.is_finite() && filtered_derivative.is_finite()) {
-            return Err(ControlError::NonFinite);
-        }
-        self.state = State {
-            integral,
-            filtered_derivative,
-            previous_measurement: Some(measurement),
-        };
-        Ok(self.limits.clamp(unclamped))
+        let terms = self.terms(setpoint, measurement, time_step);
+        let (integral, output) = self.integrate(&terms, time_step);
+        let unsaturated = terms.proportional_and_derivative + integral;
+        check_finite(&[unsaturated, integral, output, terms.filtered_derivative])?;
+        self.commit(integral, &terms, measurement, output);
+        Ok(output)
     }
 
     fn reset(&mut self) {
@@ -631,6 +942,122 @@ mod tests {
         assert_eq!(controller.update(&0.5, &0.0, 0.01).unwrap(), 0.5);
     }
 
+    fn saturating(scheme: AntiWindup<f64>) -> Pid<f64> {
+        let gains = Gains::parallel(1.0, 1.0, 0.0).unwrap();
+        let limits = OutputLimits::symmetric(1.0).unwrap();
+        Pid::builder(gains, limits).anti_windup(scheme).build().unwrap()
+    }
+
+    #[test]
+    fn rate_limit_bounds_each_change() {
+        let gains = Gains::parallel(10.0, 0.0, 0.0).unwrap();
+        let mut controller = Pid::builder(gains, limits()).rate_limit(5.0).build().unwrap();
+        // The first update has no previous command, so only the output limits apply.
+        assert_eq!(controller.update(&1.0, &0.0, 0.1).unwrap(), 10.0);
+        let down = controller.update(&-1.0, &0.0, 0.1).unwrap();
+        assert!((down - 9.5).abs() < 1e-12);
+        let down = controller.update(&-1.0, &0.0, 0.2).unwrap();
+        assert!((down - 8.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn clamping_holds_the_integrator_while_saturated() {
+        let mut controller = saturating(AntiWindup::Clamping);
+        for _ in 0..100 {
+            assert_eq!(controller.update(&5.0, &0.0, 0.1).unwrap(), 1.0);
+        }
+        assert_eq!(controller.state.integral, 0.0);
+        // Error reverses: the output leaves saturation at once.
+        let command = controller.update(&-0.5, &0.0, 0.1).unwrap();
+        assert!((command + 0.55).abs() < 1e-12);
+    }
+
+    #[test]
+    fn clamping_integrates_out_of_saturation() {
+        let mut controller = saturating(AntiWindup::Clamping);
+        controller.state.integral = 0.9;
+        // Saturated high, but the error is negative, so integrating unwinds and is allowed.
+        controller.update(&-0.2, &0.0, 0.1).unwrap();
+        assert!((controller.state.integral - 0.88).abs() < 1e-12);
+    }
+
+    #[test]
+    fn back_calculation_bounds_the_integrator() {
+        let mut controller = saturating(AntiWindup::BackCalculation { tracking_time: 0.5 });
+        for _ in 0..1_000 {
+            assert_eq!(controller.update(&5.0, &0.0, 0.01).unwrap(), 1.0);
+        }
+        // Steady state: k_i e dt = (v - u) dt / (T_t + dt) with v = k_p e + I + k_i e dt, so
+        // I = u + T_t k_i e - k_p e = 1 + 2.5 - 5.
+        assert!((controller.state.integral + 1.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn slow_back_calculation_lets_the_integrator_grow() {
+        // Control for the test above: with T_t huge, the integrator approaches the raw sum, 50.
+        let mut controller = saturating(AntiWindup::BackCalculation { tracking_time: 1e6 });
+        for _ in 0..1_000 {
+            controller.update(&5.0, &0.0, 0.01).unwrap();
+        }
+        assert!(controller.state.integral > 40.0);
+    }
+
+    #[test]
+    fn track_makes_the_switch_bumpless() {
+        let gains = Gains::parallel(2.0, 0.5, 0.3).unwrap();
+        let mut controller = Pid::builder(gains, limits()).derivative_filter(0.05).build().unwrap();
+        let mut measurement = 0.0;
+        for _ in 0..50 {
+            measurement += 0.01;
+            controller.track(1.0, measurement, 4.0, 0.1).unwrap();
+        }
+        // The measurement keeps ramping, so the filtered derivative has converged. The first
+        // automatic command moves from 4 only by the proportional change k_p (-0.01) and the
+        // new integral increment k_i e dt: no bump.
+        measurement += 0.01;
+        let command = controller.update(&1.0, &measurement, 0.1).unwrap();
+        let expected = 4.0 + 2.0 * -0.01 + 0.5 * (1.0 - measurement) * 0.1;
+        assert!((command - expected).abs() < 1e-12);
+    }
+
+    #[test]
+    fn track_clamps_and_validates() {
+        let mut controller = pid(1.0, 1.0, 0.0);
+        controller.track(0.0, 0.0, 500.0, 0.1).unwrap();
+        assert_eq!(controller.state.previous_output, Some(100.0));
+        let before = controller;
+        assert_eq!(controller.track(0.0, 0.0, f64::NAN, 0.1), Err(ControlError::NonFinite));
+        assert_eq!(
+            controller.track(0.0, 0.0, 1.0, 0.0),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(controller, before);
+    }
+
+    #[test]
+    fn track_without_integral_action_leaves_a_fixed_bias() {
+        let mut controller = pid(2.0, 0.0, 0.0);
+        controller.track(1.0, 0.0, 5.0, 0.1).unwrap();
+        // I = 5 - 2·1 = 3, and with k_i = 0 it stays: u = k_p e + 3 from here on.
+        for (setpoint, expected) in [(1.0, 5.0), (0.0, 3.0), (-1.0, 1.0)] {
+            assert_eq!(controller.update(&setpoint, &0.0, 0.1).unwrap(), expected);
+        }
+        controller.reset();
+        assert_eq!(controller.update(&1.0, &0.0, 0.1).unwrap(), 2.0);
+    }
+
+    #[test]
+    fn builder_validates_rate_and_tracking_time() {
+        let gains = Gains::parallel(1.0, 1.0, 0.0).unwrap();
+        let builder = Pid::builder(gains, limits());
+        assert_eq!(builder.rate_limit(0.0).build(), Err(ControlError::InvalidParameter));
+        assert_eq!(builder.rate_limit(f64::INFINITY).build(), Err(ControlError::NonFinite));
+        let scheme = AntiWindup::BackCalculation {
+            tracking_time: f64::NAN,
+        };
+        assert_eq!(builder.anti_windup(scheme).build(), Err(ControlError::NonFinite));
+    }
+
     #[test]
     fn accessors_return_settings() {
         let gains = Gains::parallel(1.0, 2.0, 3.0).unwrap();
@@ -649,6 +1076,17 @@ mod tests {
         assert_eq!(Gains::parallel(1.0, f64::INFINITY, 0.0), Err(ControlError::NonFinite));
         let gains = Gains::parallel(1.0, 0.0, 0.0).unwrap();
         let built = Pid::builder(gains, limits()).derivative_filter(-0.1).build();
+        assert_eq!(built, Err(ControlError::InvalidParameter));
+    }
+
+    #[test]
+    fn saturation_accessors_and_zero_tracking_time() {
+        let gains = Gains::parallel(1.0, 1.0, 0.0).unwrap();
+        let controller = Pid::builder(gains, limits()).rate_limit(3.0).build().unwrap();
+        assert_eq!(controller.rate_limit(), Some(3.0));
+        assert_eq!(controller.anti_windup(), AntiWindup::Clamping);
+        let scheme = AntiWindup::BackCalculation { tracking_time: 0.0 };
+        let built = Pid::builder(gains, limits()).anti_windup(scheme).build();
         assert_eq!(built, Err(ControlError::InvalidParameter));
     }
 }
