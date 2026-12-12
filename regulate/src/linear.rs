@@ -44,7 +44,7 @@
 
 use nalgebra::{Cholesky, RealField, SMatrix, SVector};
 
-use crate::{ControlError, Real};
+use crate::{ControlError, Controller, OutputLimits, Real};
 
 /// Number of Taylor terms in the scaled matrix exponential. With $\lVert A h \rVert_\infty \le 1/2$
 /// the truncation error is below $2^{-13} / 13!$, far under `f64` precision.
@@ -676,6 +676,504 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Discre
     }
 }
 
+/// Computes the discrete LQR gain $K$ for $u_k = -K x_k$.
+///
+/// Minimizes $\sum_k x_k^\top Q x_k + u_k^\top R u_k$ subject to $x_{k+1} = A x_k + B u_k$:
+///
+/// ```math
+/// K = (R + B^\top P B)^{-1} B^\top P A
+/// ```
+///
+/// where $P$ is the stabilizing solution of the Riccati equation (see [`solve_dare`]).
+///
+/// # Arguments
+///
+/// * `a` - The discrete state matrix $A$.
+/// * `b` - The discrete input matrix $B$.
+/// * `state_cost` - The state weight $Q$, symmetric positive semidefinite.
+/// * `input_cost` - The input weight $R$, symmetric positive definite.
+///
+/// # Returns
+///
+/// The $M \times N$ gain $K$.
+///
+/// # Errors
+///
+/// The errors of [`solve_dare`]: [`ControlError::NonFinite`], [`ControlError::InvalidParameter`]
+/// or [`ControlError::NotConverged`].
+///
+/// # Examples
+///
+/// For $a = b = q = r = 1$, $p$ is the golden ratio $\varphi$ and $k = \varphi / (1 + \varphi)$:
+///
+/// ```
+/// use nalgebra::Matrix1;
+/// use regulate::linear::lqr_gain;
+/// use regulate::ControlError;
+///
+/// let one = Matrix1::new(1.0_f64);
+/// let gain = lqr_gain(&one, &one, &one, &one)?;
+/// let golden = (1.0 + 5.0_f64.sqrt()) / 2.0;
+/// assert!((gain[0] - golden / (1.0 + golden)).abs() < 1e-12);
+/// # Ok::<(), ControlError>(())
+/// ```
+pub fn lqr_gain<T: Real + RealField, const N: usize, const M: usize>(
+    a: &SMatrix<T, N, N>,
+    b: &SMatrix<T, N, M>,
+    state_cost: &SMatrix<T, N, N>,
+    input_cost: &SMatrix<T, M, M>,
+) -> Result<SMatrix<T, M, N>, ControlError> {
+    let solution = solve_dare(a, b, state_cost, input_cost)?;
+    let input_term = input_cost + b.transpose() * solution * b;
+    let inverse = Cholesky::new(input_term).ok_or(ControlError::NotConverged)?.inverse();
+    let gain = inverse * b.transpose() * solution * a;
+    check_finite(&gain)?;
+    Ok(gain)
+}
+
+/// Returns [`ControlError::InvalidParameter`] unless `time_step` is positive and finite.
+fn check_time_step<T: Real>(time_step: T) -> Result<(), ControlError> {
+    if !time_step.is_finite() {
+        return Err(ControlError::NonFinite);
+    }
+    if time_step > T::ZERO {
+        Ok(())
+    } else {
+        Err(ControlError::InvalidParameter)
+    }
+}
+
+/// Clamps each channel of `command` to its limits; returns whether any channel was clamped.
+fn saturate<T: Real + RealField, const M: usize>(command: &mut SVector<T, M>, limits: &[OutputLimits<T>; M]) -> bool {
+    let mut saturated = false;
+    for (channel, channel_limits) in command.iter_mut().zip(limits.iter()) {
+        let clamped = channel_limits.clamp(*channel);
+        saturated |= clamped != *channel;
+        *channel = clamped;
+    }
+    saturated
+}
+
+/// Full-state feedback $u_k = \operatorname{sat}\left(-K (x_k - x_{r,k})\right)$.
+///
+/// Stateless: the gain $K$ comes from [`lqr_gain`], pole placement or by hand, and is assumed to
+/// have been designed at the sample period the controller is run at. Each input channel has its
+/// own [`OutputLimits`].
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::{Matrix1, Matrix1x2, Vector1, Vector2};
+/// use regulate::linear::StateFeedback;
+/// use regulate::{ControlError, Controller, OutputLimits};
+///
+/// let mut controller = StateFeedback::new(Matrix1x2::new(2.0, 1.0), [OutputLimits::symmetric(1.0)?])?;
+/// let command = controller.update(&Vector2::new(0.0, 0.0), &Vector2::new(0.1, 0.2), 0.01)?;
+/// assert!((command - Vector1::new(-0.4)).abs().max() < 1e-12);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StateFeedback<T: Real + RealField, const N: usize, const M: usize> {
+    gain: SMatrix<T, M, N>,
+    limits: [OutputLimits<T>; M],
+}
+
+impl<T: Real + RealField, const N: usize, const M: usize> StateFeedback<T, N, M> {
+    /// Creates full-state feedback from a gain and per-channel limits.
+    ///
+    /// # Arguments
+    ///
+    /// * `gain` - The $M \times N$ gain $K$.
+    /// * `limits` - The limits of each of the $M$ input channels.
+    ///
+    /// # Returns
+    ///
+    /// The controller.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an entry of `gain` is NaN or $\pm\infty$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Matrix1;
+    /// use regulate::linear::StateFeedback;
+    /// use regulate::{ControlError, OutputLimits};
+    ///
+    /// let limits = [OutputLimits::symmetric(1.0)?];
+    /// assert_eq!(StateFeedback::new(Matrix1::new(f64::NAN), limits), Err(ControlError::NonFinite));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn new(gain: SMatrix<T, M, N>, limits: [OutputLimits<T>; M]) -> Result<Self, ControlError> {
+        check_finite(&gain)?;
+        Ok(Self { gain, limits })
+    }
+
+    /// Returns the gain $K$.
+    ///
+    /// # Returns
+    ///
+    /// $K$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Matrix1;
+    /// # use regulate::linear::StateFeedback;
+    /// # use regulate::{ControlError, OutputLimits};
+    /// let controller = StateFeedback::new(Matrix1::new(3.0), [OutputLimits::symmetric(1.0)?])?;
+    /// assert_eq!(controller.gain(), &Matrix1::new(3.0));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn gain(&self) -> &SMatrix<T, M, N> {
+        &self.gain
+    }
+}
+
+impl<T: Real + RealField, const N: usize, const M: usize> Controller for StateFeedback<T, N, M> {
+    type Scalar = T;
+    type Setpoint = SVector<T, N>;
+    type Measurement = SVector<T, N>;
+    type Output = SVector<T, M>;
+
+    /// Computes $u_k = \operatorname{sat}\left(-K (x_k - x_{r,k})\right)$.
+    ///
+    /// # Arguments
+    ///
+    /// * `setpoint` - The reference state $x_r$.
+    /// * `measurement` - The measured state $x$.
+    /// * `time_step` - The sample period, in seconds; only checked, since $K$ is fixed.
+    ///
+    /// # Returns
+    ///
+    /// The saturated command $u_k$.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if `time_step` is not positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::{Matrix1, Vector1};
+    /// # use regulate::linear::StateFeedback;
+    /// # use regulate::{ControlError, Controller, OutputLimits};
+    /// let mut controller = StateFeedback::new(Matrix1::new(10.0), [OutputLimits::symmetric(1.0)?])?;
+    /// assert_eq!(controller.update(&Vector1::new(0.0), &Vector1::new(1.0), 0.01)?, Vector1::new(-1.0));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    fn update(
+        &mut self,
+        setpoint: &SVector<T, N>,
+        measurement: &SVector<T, N>,
+        time_step: T,
+    ) -> Result<SVector<T, M>, ControlError> {
+        check_time_step(time_step)?;
+        check_finite(setpoint)?;
+        check_finite(measurement)?;
+        let mut command = -(self.gain * (measurement - setpoint));
+        saturate(&mut command, &self.limits);
+        Ok(command)
+    }
+
+    /// Does nothing: state feedback has no internal state.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Matrix1;
+    /// # use regulate::linear::StateFeedback;
+    /// # use regulate::{ControlError, Controller, OutputLimits};
+    /// let mut controller = StateFeedback::new(Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
+    /// controller.reset();
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    fn reset(&mut self) {}
+}
+
+/// Discrete LQR with integral action (LQI) for offset-free tracking of $y_r$.
+///
+/// The plant is augmented with a discrete integrator of the output error,
+/// $z_{k+1} = z_k + (y_{r,k} - C x_k)$, and LQR is designed on the augmented model:
+///
+/// ```math
+/// \begin{bmatrix} x_{k+1} \\ z_{k+1} \end{bmatrix} =
+/// \begin{bmatrix} A & 0 \\ -C & I \end{bmatrix} \begin{bmatrix} x_k \\ z_k \end{bmatrix} +
+/// \begin{bmatrix} B \\ 0 \end{bmatrix} u_k,
+/// \qquad u_k = \operatorname{sat}\left(-K_x x_k - K_z z_k\right)
+/// ```
+///
+/// Anti-windup: the integrator holds while any input channel saturates. The plant must have no
+/// feedthrough ($D = 0$).
+///
+/// # Examples
+///
+/// A first-order lag tracks a unit setpoint with no steady-state error:
+///
+/// ```
+/// use nalgebra::{Matrix1, Matrix2, Vector1};
+/// use regulate::linear::{DiscreteStateSpace, Lqi};
+/// use regulate::{ControlError, Controller, OutputLimits};
+///
+/// let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
+/// let state_cost = Matrix2::new(1.0, 0.0, 0.0, 0.1);
+/// let mut controller = Lqi::new(&plant, &state_cost, &Matrix1::new(1.0), [OutputLimits::symmetric(10.0)?])?;
+/// let mut state = Vector1::new(0.0);
+/// for _ in 0..500 {
+///     let input = controller.update(&Vector1::new(1.0), &state, 0.1)?;
+///     state = plant.next_state(&state, &input)?;
+/// }
+/// assert!((state[0] - 1.0_f64).abs() < 1e-6);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lqi<T: Real + RealField, const N: usize, const M: usize, const P: usize> {
+    state_gain: SMatrix<T, M, N>,
+    integral_gain: SMatrix<T, M, P>,
+    output_matrix: SMatrix<T, P, N>,
+    limits: [OutputLimits<T>; M],
+    integral: SVector<T, P>,
+}
+
+impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T, N, M, P> {
+    /// Designs an LQI controller for a discrete plant.
+    ///
+    /// The augmented state $[x; z]$ has $N_a = N + P$ entries; Rust cannot yet compute $N + P$ in
+    /// a type, so $N_a$ is a separate const parameter, inferred from `state_cost` and checked.
+    ///
+    /// # Arguments
+    ///
+    /// * `plant` - The discrete plant $(A, B, C, 0)$.
+    /// * `state_cost` - The $N_a \times N_a$ weight on $[x; z]$.
+    /// * `input_cost` - The $M \times M$ input weight $R$.
+    /// * `limits` - The limits of each of the $M$ input channels.
+    ///
+    /// # Returns
+    ///
+    /// The controller, with its integrator at zero.
+    ///
+    /// # Errors
+    ///
+    /// - [`ControlError::DimensionMismatch`] if $N_a \ne N + P$.
+    /// - [`ControlError::InvalidParameter`] if $D \ne 0$ or the weights are invalid.
+    /// - [`ControlError::NonFinite`] or [`ControlError::NotConverged`] from [`lqr_gain`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::{Matrix1, Matrix3};
+    /// use regulate::linear::{DiscreteStateSpace, Lqi};
+    /// use regulate::{ControlError, OutputLimits};
+    ///
+    /// let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
+    /// let wrong_size = Matrix3::<f64>::identity();
+    /// let limits = [OutputLimits::symmetric(1.0)?];
+    /// assert_eq!(
+    ///     Lqi::new(&plant, &wrong_size, &Matrix1::new(1.0), limits),
+    ///     Err(ControlError::DimensionMismatch { expected: 2, found: 3 })
+    /// );
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn new<const NA: usize>(
+        plant: &DiscreteStateSpace<T, N, M, P>,
+        state_cost: &SMatrix<T, NA, NA>,
+        input_cost: &SMatrix<T, M, M>,
+        limits: [OutputLimits<T>; M],
+    ) -> Result<Self, ControlError> {
+        let expected = N.checked_add(P).ok_or(ControlError::InvalidParameter)?;
+        if NA != expected {
+            return Err(ControlError::DimensionMismatch { expected, found: NA });
+        }
+        if plant.d().iter().any(|entry| *entry != T::ZERO) {
+            return Err(ControlError::InvalidParameter);
+        }
+        let (augmented_a, augmented_b) = augment::<T, N, M, P, NA>(plant);
+        let gain = lqr_gain(&augmented_a, &augmented_b, state_cost, input_cost)?;
+        Ok(Self {
+            state_gain: SMatrix::from_fn(|row, column| entry_or_zero(&gain, row, Some(column))),
+            integral_gain: SMatrix::from_fn(|row, column| entry_or_zero(&gain, row, N.checked_add(column))),
+            output_matrix: *plant.c(),
+            limits,
+            integral: SVector::zeros(),
+        })
+    }
+
+    /// Returns the state gain $K_x$.
+    ///
+    /// # Returns
+    ///
+    /// $K_x$, the first $N$ columns of the augmented gain.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::{Matrix1, Matrix2};
+    /// # use regulate::linear::{DiscreteStateSpace, Lqi};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
+    /// let controller = Lqi::new(&plant, &Matrix2::identity(), &Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
+    /// assert!(controller.state_gain()[0] > 0.0);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn state_gain(&self) -> &SMatrix<T, M, N> {
+        &self.state_gain
+    }
+
+    /// Returns the integral gain $K_z$.
+    ///
+    /// # Returns
+    ///
+    /// $K_z$, the last $P$ columns of the augmented gain.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::{Matrix1, Matrix2};
+    /// # use regulate::linear::{DiscreteStateSpace, Lqi};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
+    /// let controller = Lqi::new(&plant, &Matrix2::identity(), &Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
+    /// // Integrating r - y needs a negative gain in u = -K_z z.
+    /// assert!(controller.integral_gain()[0] < 0.0);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn integral_gain(&self) -> &SMatrix<T, M, P> {
+        &self.integral_gain
+    }
+
+    /// Returns the integrator state $z$.
+    ///
+    /// # Returns
+    ///
+    /// $z$, the running sum of $y_r - C x$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::{Matrix1, Matrix2, Vector1};
+    /// # use regulate::linear::{DiscreteStateSpace, Lqi};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
+    /// let controller = Lqi::new(&plant, &Matrix2::identity(), &Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
+    /// assert_eq!(controller.integral(), &Vector1::new(0.0));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn integral(&self) -> &SVector<T, P> {
+        &self.integral
+    }
+}
+
+/// Builds the LQI augmented pair $\left(\begin{smallmatrix} A & 0 \\ -C & I \end{smallmatrix}\right)$,
+/// $\left(\begin{smallmatrix} B \\ 0 \end{smallmatrix}\right)$; the caller checks $N_a = N + P$.
+fn augment<T: Real + RealField, const N: usize, const M: usize, const P: usize, const NA: usize>(
+    plant: &DiscreteStateSpace<T, N, M, P>,
+) -> (SMatrix<T, NA, NA>, SMatrix<T, NA, M>) {
+    let augmented_a = SMatrix::from_fn(|row, column| match (row.checked_sub(N), column.checked_sub(N)) {
+        (None, None) => entry_or_zero(plant.a(), row, Some(column)),
+        (Some(output_row), None) => -entry_or_zero(plant.c(), output_row, Some(column)),
+        (Some(output_row), Some(integral_column)) if output_row == integral_column => T::ONE,
+        _ => T::ZERO,
+    });
+    let augmented_b = SMatrix::from_fn(|row, column| {
+        if row < N {
+            entry_or_zero(plant.b(), row, Some(column))
+        } else {
+            T::ZERO
+        }
+    });
+    (augmented_a, augmented_b)
+}
+
+/// Returns `matrix[(row, column)]`, or zero if the column is `None` or out of range.
+fn entry_or_zero<T: Real + RealField, const R: usize, const C: usize>(
+    matrix: &SMatrix<T, R, C>,
+    row: usize,
+    column: Option<usize>,
+) -> T {
+    column
+        .and_then(|column| matrix.get((row, column)).copied())
+        .unwrap_or(T::ZERO)
+}
+
+impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Controller for Lqi<T, N, M, P> {
+    type Scalar = T;
+    type Setpoint = SVector<T, P>;
+    type Measurement = SVector<T, N>;
+    type Output = SVector<T, M>;
+
+    /// Computes $u_k = \operatorname{sat}(-K_x x_k - K_z z_k)$, then integrates the output error.
+    ///
+    /// ```math
+    /// z_{k+1} = \begin{cases} z_k + (y_{r,k} - C x_k) & \text{no channel saturated} \\ z_k & \text{otherwise} \end{cases}
+    /// ```
+    ///
+    /// # Arguments
+    ///
+    /// * `setpoint` - The output reference $y_r$.
+    /// * `measurement` - The measured (or estimated) state $x$.
+    /// * `time_step` - The sample period, in seconds; only checked, since the gains are fixed.
+    ///
+    /// # Returns
+    ///
+    /// The saturated command $u_k$.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if `time_step` is not positive. The state is unchanged
+    /// on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::{Matrix1, Matrix2, Vector1};
+    /// # use regulate::linear::{DiscreteStateSpace, Lqi};
+    /// # use regulate::{ControlError, Controller, OutputLimits};
+    /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
+    /// let mut controller = Lqi::new(&plant, &Matrix2::identity(), &Matrix1::new(1.0), [OutputLimits::symmetric(5.0)?])?;
+    /// controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1)?;
+    /// assert_eq!(controller.integral(), &Vector1::new(1.0));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    fn update(
+        &mut self,
+        setpoint: &SVector<T, P>,
+        measurement: &SVector<T, N>,
+        time_step: T,
+    ) -> Result<SVector<T, M>, ControlError> {
+        check_time_step(time_step)?;
+        check_finite(setpoint)?;
+        check_finite(measurement)?;
+        let mut command = -(self.state_gain * measurement) - self.integral_gain * self.integral;
+        check_finite(&command)?;
+        if !saturate(&mut command, &self.limits) {
+            self.integral += setpoint - self.output_matrix * measurement;
+        }
+        Ok(command)
+    }
+
+    /// Zeros the integrator.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::{Matrix1, Matrix2, Vector1};
+    /// # use regulate::linear::{DiscreteStateSpace, Lqi};
+    /// # use regulate::{ControlError, Controller, OutputLimits};
+    /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
+    /// let mut controller = Lqi::new(&plant, &Matrix2::identity(), &Matrix1::new(1.0), [OutputLimits::symmetric(5.0)?])?;
+    /// controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1)?;
+    /// controller.reset();
+    /// assert_eq!(controller.integral(), &Vector1::new(0.0));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    fn reset(&mut self) {
+        self.integral = SVector::zeros();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -833,5 +1331,119 @@ mod tests {
         let discrete = lag.discretize(0.1).unwrap();
         assert!((discrete.a()[0] - (-0.2_f32).exp()).abs() < 1e-6);
         assert_eq!(discrete.time_step(), 0.1);
+    }
+
+    #[test]
+    fn lqr_gain_stabilizes_the_double_integrator() {
+        let discrete = ContinuousStateSpace::new(
+            Matrix2::new(0.0, 1.0, 0.0, 0.0),
+            Matrix2x1::new(0.0, 1.0),
+            Matrix1x2::new(1.0, 0.0),
+            Matrix1::new(0.0),
+        )
+        .unwrap()
+        .discretize(0.1)
+        .unwrap();
+        let gain = lqr_gain(discrete.a(), discrete.b(), &Matrix2::identity(), &Matrix1::new(1.0)).unwrap();
+        let closed_loop = discrete.a() - discrete.b() * gain;
+        assert!(
+            closed_loop
+                .complex_eigenvalues()
+                .iter()
+                .all(|eigenvalue| eigenvalue.norm_sqr() < 1.0)
+        );
+    }
+
+    #[test]
+    fn state_feedback_saturates_and_checks_inputs() {
+        let limits = [OutputLimits::new(-1.0, 2.0).unwrap()];
+        let mut controller = StateFeedback::new(Matrix1x2::new(10.0, 0.0), limits).unwrap();
+        let reference = Vector2::new(1.0, 0.0);
+        assert_eq!(
+            controller.update(&reference, &Vector2::zeros(), 0.1),
+            Ok(Vector1::new(2.0))
+        );
+        assert_eq!(
+            controller.update(&reference, &Vector2::new(2.0, 0.0), 0.1),
+            Ok(Vector1::new(-1.0))
+        );
+        assert_eq!(
+            controller.update(&reference, &Vector2::new(f64::NAN, 0.0), 0.1),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(
+            controller.update(&reference, &reference, 0.0),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(
+            controller.update(&reference, &reference, f64::INFINITY),
+            Err(ControlError::NonFinite)
+        );
+        controller.reset();
+        assert_eq!(controller.gain(), &Matrix1x2::new(10.0, 0.0));
+    }
+
+    fn lag() -> DiscreteStateSpace<f64, 1, 1, 1> {
+        DiscreteStateSpace::new(
+            Matrix1::new(0.9),
+            Matrix1::new(0.1),
+            Matrix1::new(1.0),
+            Matrix1::new(0.0),
+            0.1,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn lqi_tracks_an_oscillator_without_offset() {
+        let plant = oscillator().discretize(0.05).unwrap();
+        let state_cost = nalgebra::Matrix3::from_diagonal(&nalgebra::Vector3::new(1.0, 0.1, 1.0));
+        let limits = [OutputLimits::symmetric(100.0).unwrap()];
+        let mut controller = Lqi::new(&plant, &state_cost, &Matrix1::new(0.1), limits).unwrap();
+        let mut state = Vector2::zeros();
+        for _ in 0..2000 {
+            let input = controller.update(&Vector1::new(0.5), &state, 0.05).unwrap();
+            state = plant.next_state(&state, &input).unwrap();
+        }
+        assert!((state[0] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn lqi_holds_its_integrator_while_saturated() {
+        let limits = [OutputLimits::symmetric(1e-3).unwrap()];
+        let mut controller = Lqi::new(&lag(), &Matrix2::identity(), &Matrix1::new(1.0), limits).unwrap();
+        controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1).unwrap();
+        assert_eq!(controller.integral(), &Vector1::new(1.0));
+        let command = controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1).unwrap();
+        assert_eq!(command, Vector1::new(1e-3));
+        assert_eq!(controller.integral(), &Vector1::new(1.0));
+    }
+
+    #[test]
+    fn lqi_rejects_feedthrough_and_bad_inputs() {
+        let limits = [OutputLimits::symmetric(1.0).unwrap()];
+        let feedthrough = DiscreteStateSpace::new(
+            Matrix1::new(0.9),
+            Matrix1::new(0.1),
+            Matrix1::new(1.0),
+            Matrix1::new(0.5),
+            0.1,
+        )
+        .unwrap();
+        assert_eq!(
+            Lqi::new(&feedthrough, &Matrix2::identity(), &Matrix1::new(1.0), limits),
+            Err(ControlError::InvalidParameter)
+        );
+        let mut controller = Lqi::new(&lag(), &Matrix2::identity(), &Matrix1::new(1.0), limits).unwrap();
+        assert_eq!(
+            controller.update(&Vector1::new(f64::NAN), &Vector1::new(0.0), 0.1),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(
+            controller.update(&Vector1::new(1.0), &Vector1::new(0.0), -0.1),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(controller.integral(), &Vector1::new(0.0));
+        assert!(controller.state_gain()[0] > 0.0 && controller.integral_gain()[0] < 0.0);
     }
 }

@@ -10,6 +10,8 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- Discrete LQR and LQI: `linear::lqr_gain`, `linear::StateFeedback` (saturated $u = -K(x - x_r)$)
+  and `linear::Lqi` (output-error integrator held while any input saturates).
 - `linear::solve_dare`: the discrete algebraic Riccati equation by the structured doubling
   algorithm, and `ControlError::NotConverged` for solvers that fail to converge.
 - nalgebra 0.35 (static sizes), re-exported as `regulate::nalgebra`, and `linear`:
