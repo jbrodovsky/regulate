@@ -10,6 +10,8 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- `nonlinear::Indi`: incremental nonlinear dynamic inversion $u = u_0 + G^{-1}(\nu - \dot x_0)$
+  for square effectiveness, with `nonlinear::IndiMeasurement` (needs `std` or `libm`).
 - `nonlinear::SlidingMode`: sliding mode control with a boundary layer on $s = \dot e + \lambda e$,
   with optional equivalent control (`update_with_equivalent`), and the `nonlinear::PhaseState` data type.
 - `linear::ackermann_gain`: single-input pole placement by Ackermann's formula.
