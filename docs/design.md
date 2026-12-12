@@ -22,15 +22,27 @@ the two crates are meant to feel like one stack.
    Saturation is part of the control law, not a wrapper, so anti-windup can see it.
 7. **Explicit time step:** controllers are discrete-time and take `time_step` on every update.
    A non-positive or non-finite time step is `ControlError::InvalidParameter` or `NonFinite`.
+8. **`Controller` trait shape** (#1): four associated types, `Scalar`, `Setpoint`,
+   `Measurement` and `Output`, plus `update(&setpoint, &measurement, time_step)` and `reset`.
+   - Setpoint and measurement stay separate types: they differ for an attitude controller
+     (desired rotation vs measured rotation and body rate) and for LQR (reference state vs
+     estimate), and keeping both matches $u = \kappa(r, y)$.
+   - The scalar is an associated type, not a parameter: a controller has exactly one scalar, and
+     a parameter would allow several impls per type and break inference at call sites.
+   - Inputs are passed by reference so `Dyn` vectors are not moved or cloned; scalar callers
+     write `&setpoint`.
+   - `reset` is infallible and keeps gains and limits. Bumpless transfer (seeding the
+     integrator) is an inherent method on the controllers that support it, not on the trait.
+9. **Tier 1 scalar trait** (#2): our own sealed `Real` trait, implemented for `f32` and `f64`
+   only. It keeps num-traits and simba out of the tier 1 public API, so a PID-only user never
+   sees a pre-1.0 type, and being sealed lets us add methods without a breaking change.
+   Arithmetic, comparison, `abs`, `min`, `max`, `clamp` and `is_finite` need no features;
+   `sqrt`, `exp` and `tan` need `std` or `libm` (the `libm` crate, internal only). Tier 2 code
+   bounds `T: Real + nalgebra::RealField`. Name the generic scalar `T` so clippy's
+   `arithmetic_side_effects` allow-list applies.
 
 ## Open
 
-- **`Controller` trait shape.** The README sketch (`update(setpoint, measurement, time_step)` and
-  `reset`) is a starting point. To settle with the first PID implementation: whether `Setpoint`
-  and `Measurement` are separate associated types or one `Input`, and whether the scalar is an
-  associated type or a parameter.
-- **Scalar trait for tier 1.** `num_traits::Float` (lighter) or `nalgebra::RealField` (matches
-  `estimate`, needed in tier 2 anyway).
 - **`estimate` integration.** An optional `estimate` dependency behind a feature, pinned to the
   same nalgebra minor version, so an LQG controller takes a `KalmanFilter` belief directly.
 - **Cascade saturation feedback.** How an inner loop's saturation is reported to the outer loop

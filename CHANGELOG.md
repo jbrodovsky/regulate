@@ -10,6 +10,10 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- The `Controller` trait: `update(&setpoint, &measurement, time_step)` and `reset`, with
+  associated `Scalar`, `Setpoint`, `Measurement` and `Output` types.
+- The sealed `Real` scalar trait for `f32` and `f64`. The `libm` feature now pulls in the `libm`
+  crate for `Real::sqrt`, `exp` and `tan` on `no_std` targets.
 - The workspace: the `no_std` core crate `regulate`, the unpublished desktop simulator
   `regulate-sim`, and `xtask`.
 - `ControlError`, with the unchanged-on-error contract, and documented placeholder modules for
