@@ -13,8 +13,8 @@
 //!
 //! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling), `compensator`
 //!   (lead-lag, notch; needs the `std` or `libm` feature)
-//! - Tier 2: `linear` (needs `std` or `libm`; state-space models with zero-order-hold discretization, DARE, LQR
-//!   and LQI; pole placement planned)
+//! - Tier 2: `linear` (needs `std` or `libm`; state-space models with zero-order-hold discretization, DARE, LQR,
+//!   LQI and pole placement)
 //! - Tier 3: [`geometric`] (SO(3) and SE(3)), [`nonlinear`] (SMC, INDI), [`allocation`], and
 //!   [`mpc`] after v1
 //!
