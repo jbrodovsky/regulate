@@ -18,6 +18,9 @@ minor version bump (0.x) may contain breaking changes.
 - PID rate limits (`PidBuilder::rate_limit`), anti-windup (`pid::AntiWindup`: clamping, the
   default, or back-calculation) and bumpless transfer (`Pid::track`).
 - `OutputLimits`, the output bounds every actuator-commanding controller carries.
+- `compensator::LeadLag` and `compensator::Notch`: Tustin-discretized with prewarping,
+  coefficients recomputed only when the time step changes. Need the `std` or `libm` feature.
+- `Real::PI`.
 - The `Controller` trait: `update(&setpoint, &measurement, time_step)` and `reset`, with
   associated `Scalar`, `Setpoint`, `Measurement` and `Output` types.
 - The sealed `Real` scalar trait for `f32` and `f64`. The `libm` feature now pulls in the `libm`
