@@ -1,5 +1,5 @@
 [workspace]
-members = ["regulate", "regulate-sim", "xtask"]
+members = ["regulate", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -100,6 +100,12 @@ doc_markdown = "allow"
 # Signature noise with no defect signal.
 must_use_candidate = "allow"
 module_name_repetitions = "allow"
+# Fires on types generic over `T: Real`, where the derived `Eq` could never hold (f32 and f64
+# are not `Eq`) and would only add a misleading impl to the docs.
+derive_partial_eq_without_eq = "allow"
+# Nursery heuristic that flags correct equations whose terms merely look asymmetric
+# (`r b + k^2`, `2 (w^2 - c^2)`); transcribed control laws trip it constantly.
+suspicious_operation_groupings = "allow"
 
 # Every rustdoc lint, stable ones only: broken/private intra-doc links, invalid code blocks and
 # attributes, bare URLs, unescaped backticks, missing crate docs, invalid tables, footnotes.

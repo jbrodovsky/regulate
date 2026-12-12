@@ -21,7 +21,7 @@ so `cargo xtask <task>` builds and runs this crate with `<task>` as its argument
 
 ### `doc-lint`
 
-Checks that every public item in `regulate` and `regulate-sim` has a doc comment in the shape
+Checks that every public item in `regulate` has a doc comment in the shape
 set out in "Doc comments" in [AGENTS.md](../AGENTS.md). rustdoc and clippy can't check that
 structure on stable Rust, so this task does.
 

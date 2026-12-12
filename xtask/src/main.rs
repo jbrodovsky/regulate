@@ -1,7 +1,7 @@
 //! Repository tooling for `regulate`, run as `cargo xtask <task>`.
 //!
-//! `cargo xtask doc-lint` checks that the doc comment of every public item in `regulate` and
-//! `regulate-sim` follows the template in AGENTS.md ("Doc comments"): a one-line summary,
+//! `cargo xtask doc-lint` checks that the doc comment of every public item in `regulate`
+//! follows the template in AGENTS.md ("Doc comments"): a one-line summary,
 //! optional details, then `# Arguments`, `# Returns`, `# Errors` and `# Examples` as the item
 //! needs them. rustdoc and clippy cannot check that structure on stable Rust, so this does.
 //!
@@ -22,10 +22,7 @@ use syn::{
 };
 
 /// Library crates whose public API `doc-lint` checks: (crate name, root file under the workspace).
-const CRATES: [(&str, &str); 2] = [
-    ("regulate", "regulate/src/lib.rs"),
-    ("regulate_sim", "regulate-sim/src/lib.rs"),
-];
+const CRATES: [(&str, &str); 1] = [("regulate", "regulate/src/lib.rs")];
 
 /// The standard doc sections, in the order they must appear.
 const SECTIONS: [&str; 6] = ["Arguments", "Returns", "Errors", "Panics", "Safety", "Examples"];
