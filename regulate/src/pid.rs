@@ -669,6 +669,10 @@ impl<T: Real> Pid<T> {
     /// The applied command is clamped to the output limits first, since the actuator cannot
     /// exceed them either. The next [`update`](Controller::update) then starts from $u_k$.
     ///
+    /// With $k_i = 0$ nothing integrates afterwards, so $I_k$ stays as a fixed bias (a manual
+    /// reset) until the next `track` or [`reset`](Controller::reset). Only
+    /// [`AntiWindup::BackCalculation`] changes it, by bleeding it off while the output saturates.
+    ///
     /// # Arguments
     ///
     /// * `setpoint` - The reference $r_k$.
@@ -1028,6 +1032,18 @@ mod tests {
             Err(ControlError::InvalidParameter)
         );
         assert_eq!(controller, before);
+    }
+
+    #[test]
+    fn track_without_integral_action_leaves_a_fixed_bias() {
+        let mut controller = pid(2.0, 0.0, 0.0);
+        controller.track(1.0, 0.0, 5.0, 0.1).unwrap();
+        // I = 5 - 2·1 = 3, and with k_i = 0 it stays: u = k_p e + 3 from here on.
+        for (setpoint, expected) in [(1.0, 5.0), (0.0, 3.0), (-1.0, 1.0)] {
+            assert_eq!(controller.update(&setpoint, &0.0, 0.1).unwrap(), expected);
+        }
+        controller.reset();
+        assert_eq!(controller.update(&1.0, &0.0, 0.1).unwrap(), 2.0);
     }
 
     #[test]
