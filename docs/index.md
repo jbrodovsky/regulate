@@ -14,7 +14,7 @@ simulation to a flight controller.
     discrete Riccati equation, LQR and LQI state feedback, and pole placement. Tier 3: geometric
     attitude and pose control on SO(3) and SE(3), sliding mode control, INDI and control
     allocation. Canonical plants and step-response metrics check a loop. The API is not stable
-    before 1.0. The [tier 1 guide](guide/tier1.md) walks through each block, and the
+    before 1.0. The user guide walks through each block, tier by tier, and the
     [examples](examples.md) close the loop on the desktop and on a Cortex-M4F.
 
 ## The loop

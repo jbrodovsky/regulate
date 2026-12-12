@@ -61,6 +61,8 @@ nav:
   - Home: index.md
   - User guide:
       - "Tier 1: PID and loop structures": guide/tier1.md
+      - "Tier 2: model-based design": guide/tier2.md
+      - "Tier 3: advanced control": guide/tier3.md
   - Examples: examples.md
   - Design decisions: design.md
   - Benchmarks: benchmarks.md
