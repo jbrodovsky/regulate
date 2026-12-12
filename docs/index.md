@@ -7,9 +7,9 @@ Controllers only ever see the plant through its model and its measurements. Buil
 and every command is bounded and finite. One `no_std`, panic-free API runs from a desktop
 simulation to a flight controller.
 
-!!! warning "Status: placeholder"
-    Not yet published. The workspace, CI and design philosophy are in place; no controller is
-    implemented yet.
+!!! warning "Status: pre-release"
+    Not yet published. Tiers 1 and 2 and most of tier 3 are implemented; see the user guide
+    chapters for what each tier provides.
 
 ## The loop
 

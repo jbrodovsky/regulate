@@ -59,5 +59,9 @@ extra_css:
 
 nav:
   - Home: index.md
+  - User guide:
+      - Tier 1, PID and loops: guide/tier1.md
+      - Tier 2, model-based design: guide/tier2.md
+      - Tier 3, nonlinear and allocation: guide/tier3.md
   - Design decisions: design.md
   - Benchmarks: benchmarks.md
