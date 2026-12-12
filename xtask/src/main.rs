@@ -7,6 +7,10 @@
 //!
 //! The check is syntactic. That is enough because `unreachable_pub` is denied: every `pub` item
 //! in a `pub` module really is public API.
+//!
+//! `cargo xtask api-audit <listing>` reads a `cargo public-api` listing and fails if a type
+//! from a crate outside [`APPROVED_API_CRATES`] appears in the public API (design.md
+//! decision 12: every crate in the public API gates our 1.0, so each one is a deliberate choice).
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -23,6 +27,27 @@ use syn::{
 
 /// Library crates whose public API `doc-lint` checks: (crate name, root file under the workspace).
 const CRATES: [(&str, &str); 1] = [("regulate", "regulate/src/lib.rs")];
+
+/// Crates allowed to appear in `regulate`'s public API (design.md decision 12). nalgebra is
+/// re-exported; simba, num-traits, num-complex, approx and typenum come with its types.
+const APPROVED_API_CRATES: [&str; 10] = [
+    "regulate",
+    "core",
+    "alloc",
+    "std",
+    "nalgebra",
+    "simba",
+    "num_traits",
+    "num_complex",
+    "approx",
+    "typenum",
+];
+
+/// Primitive types, whose inherent or trait items appear as `f64::abs` in a listing.
+const PRIMITIVES: [&str; 17] = [
+    "bool", "char", "str", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "u8", "u16", "u32", "u64", "u128",
+    "usize",
+];
 
 /// The standard doc sections, in the order they must appear.
 const SECTIONS: [&str; 6] = ["Arguments", "Returns", "Errors", "Panics", "Safety", "Examples"];
@@ -45,10 +70,65 @@ const NEAR_MISSES: [(&str, &str); 9] = [
 
 /// Runs the task named on the command line.
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() != Some("doc-lint") {
-        eprintln!("usage: cargo xtask doc-lint");
-        return ExitCode::FAILURE;
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    match arguments.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["doc-lint"] => run_doc_lint(),
+        ["api-audit", listing] => run_api_audit(Path::new(listing)),
+        _ => {
+            eprintln!("usage: cargo xtask doc-lint | cargo xtask api-audit <public-api listing>");
+            ExitCode::FAILURE
+        }
     }
+}
+
+/// Runs `api-audit` on a `cargo public-api` listing and reports the result.
+fn run_api_audit(listing: &Path) -> ExitCode {
+    let text = match fs::read_to_string(listing) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("api-audit: {}: {error}", listing.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let problems = unapproved_crates(&text);
+    for (line, root) in &problems {
+        println!("unapproved crate `{root}` in public API: {line}");
+    }
+    if problems.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        eprintln!(
+            "api-audit: {} problem(s). Approve the crate in design.md decision 12 first.",
+            problems.len()
+        );
+        ExitCode::FAILURE
+    }
+}
+
+/// Returns each (line, crate) where a path in the listing starts with an unapproved crate.
+///
+/// A path root counts as a crate when it is lowercase (`Self::Output` and `T::Scalar` are not)
+/// and not a primitive (`f64::abs`). A token starting with `::` continues a generic path
+/// (`Pid<T>::update`), so it has no root of its own.
+fn unapproved_crates(listing: &str) -> Vec<(&str, &str)> {
+    let mut problems = Vec::new();
+    for line in listing.lines() {
+        let paths =
+            line.split(|character: char| !(character.is_alphanumeric() || character == '_' || character == ':'));
+        for path in paths.filter(|token| token.contains("::") && !token.starts_with(':')) {
+            let root = path.split("::").next().unwrap_or_default();
+            let is_crate =
+                root.chars().next().is_some_and(|first| first.is_ascii_lowercase()) && !PRIMITIVES.contains(&root);
+            if is_crate && !APPROVED_API_CRATES.contains(&root) && !problems.contains(&(line, root)) {
+                problems.push((line, root));
+            }
+        }
+    }
+    problems
+}
+
+/// Runs `doc-lint` and reports the result.
+fn run_doc_lint() -> ExitCode {
     match doc_lint() {
         Ok(0) => ExitCode::SUCCESS,
         Ok(count) => {
@@ -877,6 +957,18 @@ fn quoted(names: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_audit_flags_only_unapproved_crate_roots() {
+        let listing = "pub fn regulate::linear::lqr_gain<T: regulate::Real + nalgebra::RealField>(a: &nalgebra::base::Matrix<T>) -> core::result::Result<T, regulate::ControlError>\n\
+                       pub type regulate::Lqi::Output = Self::Output\n\
+                       pub fn regulate::Pid<T>::update(&mut self) -> f64\n\
+                       pub fn f64::abs(self) -> Self\n\
+                       pub fn regulate::Foo::bar(x: serde_json::Value)";
+        let problems = unapproved_crates(listing);
+        assert_eq!(problems.len(), 1);
+        assert_eq!(problems.first().map(|problem| problem.1), Some("serde_json"));
+    }
 
     /// A doc comment that satisfies every rule for `fn(state, delta) -> Result<_, _>`.
     const GOOD_FN: &str = r"Moves a state along a tangent vector.

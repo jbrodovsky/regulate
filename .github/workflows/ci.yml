@@ -113,6 +113,38 @@ jobs:
       # The doctests themselves run in the `test` job. Template: "Doc comments" in AGENTS.md.
       - run: cargo xtask doc-lint
 
+  api-audit:
+    name: public API audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Install pinned toolchain
+        run: rustup toolchain install && rustup show
+      # cargo public-api reads rustdoc JSON, which only nightly emits. Nightly is used for this
+      # listing alone; every build and lint job stays on the pinned toolchain.
+      - name: Install nightly for rustdoc JSON
+        run: rustup toolchain install nightly --profile minimal
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-public-api,cargo-semver-checks
+      # Gate: no type from a crate outside design.md decision 12's list may reach the public API.
+      - name: List the public API
+        run: cargo +nightly public-api -p regulate --all-features --simplified > public-api.txt
+      - run: cargo xtask api-audit public-api.txt
+      # Report only: the API diff against the PR base, for review.
+      - name: Public API diff against the base branch
+        if: github.event_name == 'pull_request'
+        run: cargo +nightly public-api -p regulate --all-features --simplified diff "origin/${{ github.base_ref }}..HEAD" | tee -a "$GITHUB_STEP_SUMMARY"
+      # Report only until 1.0: pre-1.0 releases break freely (design.md decision 12). Make this
+      # gating when the crate reaches 1.0.
+      - name: Semver check against the base branch
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: cargo semver-checks -p regulate --all-features --baseline-rev "origin/${{ github.base_ref }}"
+
   user-guide:
     name: user guide (mkdocs)
     runs-on: ubuntu-latest

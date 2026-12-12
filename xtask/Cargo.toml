@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Repository tooling for regulate: `cargo xtask doc-lint`."
+description = "Repository tooling for regulate: `cargo xtask doc-lint` and `cargo xtask api-audit`."
 version.workspace = true
 authors.workspace = true
 edition.workspace = true
