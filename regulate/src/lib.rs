@@ -11,9 +11,9 @@
 //!
 //! Planned modules, grouped by roadmap tier:
 //!
-//! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling), `compensator`
+//! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling)
+//! - Tier 2: [`linear`] (LQR, LQI, LQG with `estimate`, pole placement), `compensator`
 //!   (lead-lag, notch; needs the `std` or `libm` feature)
-//! - Tier 2: [`linear`] (LQR, LQI, LQG with `estimate`, pole placement)
 //! - Tier 3: [`geometric`] (SO(3) and SE(3)), [`nonlinear`] (SMC, INDI), [`allocation`], and
 //!   [`mpc`] after v1
 //!
