@@ -79,6 +79,8 @@ pub trait Real:
     const ONE: Self;
     /// One half, $\tfrac{1}{2}$.
     const HALF: Self;
+    /// The circle constant, $\pi$.
+    const PI: Self;
 
     /// Returns the absolute value.
     ///
@@ -240,11 +242,12 @@ pub trait Real:
 /// Implements [`Real`] for a primitive float. The identifiers name the `libm` functions of that
 /// width (`sqrtf` for `f32`, `sqrt` for `f64`).
 macro_rules! impl_real {
-    ($float:ty, $sqrt:ident, $exp:ident, $tan:ident) => {
+    ($float:ty, $float_mod:ident, $sqrt:ident, $exp:ident, $tan:ident) => {
         impl Real for $float {
             const ZERO: Self = 0.0;
             const ONE: Self = 1.0;
             const HALF: Self = 0.5;
+            const PI: Self = core::$float_mod::consts::PI;
 
             fn abs(self) -> Self {
                 <$float>::abs(self)
@@ -295,8 +298,8 @@ macro_rules! impl_real {
     };
 }
 
-impl_real!(f32, sqrtf, expf, tanf);
-impl_real!(f64, sqrt, exp, tan);
+impl_real!(f32, f32, sqrtf, expf, tanf);
+impl_real!(f64, f64, sqrt, exp, tan);
 
 #[cfg(test)]
 mod tests {
@@ -305,6 +308,7 @@ mod tests {
     fn checks<T: Real>() {
         assert_eq!(T::ZERO + T::ONE, T::ONE);
         assert_eq!(T::HALF + T::HALF, T::ONE);
+        assert!(T::PI > T::ONE + T::ONE && T::PI < T::ONE + T::ONE + T::ONE + T::HALF);
         assert_eq!(Real::abs(-T::ONE), T::ONE);
         assert_eq!(Real::min(T::ZERO, T::ONE), T::ZERO);
         assert_eq!(Real::max(T::ZERO, T::ONE), T::ONE);
