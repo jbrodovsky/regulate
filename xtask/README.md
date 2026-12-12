@@ -18,6 +18,14 @@ so `cargo xtask <task>` builds and runs this crate with `<task>` as its argument
 | Task       | Command                | Also run by                        |
 |------------|------------------------|------------------------------------|
 | `doc-lint` | `cargo xtask doc-lint` | `just doc-lint`, CI job `doc-lint` |
+| `api-audit` | `cargo xtask api-audit <listing>` | `just api-audit`, CI job `api-audit` |
+
+### `api-audit`
+
+Reads a `cargo public-api --simplified` listing (rustdoc JSON, so nightly) and fails if a path
+in it starts with a crate outside `APPROVED_API_CRATES` in `src/main.rs`. Every crate in the
+public API gates `regulate` 1.0 (design.md decision 12), so a new one must be approved there
+first, then added to the list.
 
 ### `doc-lint`
 
