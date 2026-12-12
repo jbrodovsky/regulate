@@ -22,7 +22,8 @@
 //! metrics).
 //!
 //! Shared by every tier: [`controller`] (the [`Controller`] trait), [`real`] (the [`Real`] scalar
-//! trait for `f32` and `f64`) and [`error`] (every controller may return a [`ControlError`]).
+//! trait for `f32` and `f64`), [`limits`] ([`OutputLimits`]) and [`error`] (every controller may
+//! return a [`ControlError`]).
 //!
 //! # Examples
 //!
@@ -55,6 +56,7 @@ pub mod compensator;
 pub mod controller;
 pub mod error;
 pub mod geometric;
+pub mod limits;
 pub mod linear;
 pub mod loops;
 pub mod metrics;
@@ -68,5 +70,7 @@ pub mod real;
 pub use controller::Controller;
 /// Re-export of the error type returned throughout this crate.
 pub use error::ControlError;
+/// Re-export of the output limits every actuator-commanding controller carries.
+pub use limits::OutputLimits;
 /// Re-export of the scalar trait tier 1 controllers are generic over.
 pub use real::Real;
