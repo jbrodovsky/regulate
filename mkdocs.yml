@@ -65,3 +65,4 @@ nav:
       - Tier 3, nonlinear and allocation: guide/tier3.md
   - Design decisions: design.md
   - Benchmarks: benchmarks.md
+  - API review: api-review.md
