@@ -1,7 +1,7 @@
 name: Docs
 
 # Builds the MkDocs user guide and deploys it to GitHub Pages on every push to main.
-# One-time setup: Settings > Pages > Source: "GitHub Actions". See design decision 17.
+# One-time setup: Settings > Pages > Source: "GitHub Actions".
 
 on:
   push:

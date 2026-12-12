@@ -23,7 +23,7 @@ fmt-fix:
     cargo fmt --all
 
 # clippy: the full feature matrix.
-clippy: clippy-default clippy-no-std clippy-no-std-alloc clippy-no-std-libm
+clippy: clippy-default clippy-no-std clippy-no-std-alloc clippy-no-std-libm clippy-serde
 
 # clippy (default)
 clippy-default:
@@ -43,9 +43,14 @@ clippy-no-std-alloc:
 clippy-no-std-libm:
     cargo clippy --workspace --exclude regulate-firmware --all-targets --no-default-features --features libm
 
+# clippy (serde)
+clippy-serde:
+    cargo clippy --workspace --all-targets --features serde
+
 # test (unit tests, property tests and doctests)
 test:
     cargo test --workspace
+    cargo test -p regulate --features serde
 
 # examples: run every example; each exits non-zero if a result leaves its bounds.
 examples:
@@ -79,6 +84,7 @@ user-guide:
 # bare metal (thumbv7em-none-eabihf): the core and the PID firmware.
 bare-metal:
     cargo build -p regulate --no-default-features --features libm --target thumbv7em-none-eabihf
+    cargo build -p regulate --no-default-features --features libm,serde --target thumbv7em-none-eabihf
     cargo clippy -p regulate-firmware --target thumbv7em-none-eabihf
     cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
     size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware

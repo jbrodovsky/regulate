@@ -8,6 +8,12 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- `serde` feature: `Serialize`/`Deserialize` for gains, limits, configs and plain data types
+  (including the geometric gains, references, states and `Wrench`). Validated types deserialize
+  through their constructors, so an invalid file is an error. Works on `no_std`.
+
 ## [0.4.0] - 2026-12-13
 
 Tier 3 advanced control: geometric attitude control on SO(3) and pose control on SE(3), sliding
