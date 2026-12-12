@@ -2,9 +2,9 @@
 
 Feedback control in Rust, written the way the math is written.
 
-> **Status:** placeholder, not yet published. The workspace, CI, lint policy and design
-> philosophy are in place; the crate builds for desktop and bare-metal targets, but no controller
-> is implemented yet. See the [roadmap](#roadmap).
+> **Status:** pre-release, not yet published. Tiers 1 and 2 and most of tier 3 are implemented
+> and build for desktop and bare-metal targets; geometric control and MPC are still planned. See
+> the [roadmap](#roadmap).
 
 ## Thesis
 

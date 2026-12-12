@@ -6,10 +6,10 @@
 //! a temperature loop are written the same way. The core is `no_std`, allocation-free and
 //! panic-free, so one API runs from a desktop simulation to a flight controller.
 //!
-//! **Status:** placeholder. The crate builds and documents its plan; controllers arrive tier by
-//! tier, as laid out in the README roadmap.
+//! **Status:** pre-release. Tiers 1 and 2 and most of tier 3 are implemented; geometric
+//! control and MPC are still planned (see the README roadmap).
 //!
-//! Planned modules, grouped by roadmap tier:
+//! Modules, grouped by roadmap tier:
 //!
 //! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling), `compensator`
 //!   (lead-lag, notch; needs the `std` or `libm` feature)
