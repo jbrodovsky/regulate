@@ -15,7 +15,7 @@
 //!   (lead-lag, notch; needs the `std` or `libm` feature)
 //! - Tier 2: `linear` (needs `std` or `libm`; state-space models with zero-order-hold discretization, DARE, LQR,
 //!   LQI and pole placement)
-//! - Tier 3: [`geometric`] (SO(3) and SE(3)), [`nonlinear`] (sliding mode; INDI with `std` or `libm`), [`allocation`], and
+//! - Tier 3: [`geometric`] (SO(3) and SE(3)), [`nonlinear`] (sliding mode; INDI with `std` or `libm`), `allocation` (needs `std` or `libm`), and
 //!   [`mpc`] after v1
 //!
 //! For design and verification: [`plants`] (the [`plants::Plant`] trait for your own models, a
@@ -52,6 +52,7 @@
 // CI build check that.
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 
+#[cfg(any(feature = "std", feature = "libm"))]
 pub mod allocation;
 #[cfg(any(feature = "std", feature = "libm"))]
 pub mod compensator;
