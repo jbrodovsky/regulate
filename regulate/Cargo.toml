@@ -26,6 +26,11 @@ libm = ["dep:libm"]
 # Pure-Rust libm port, maintained by the Rust project. Internal only: not in the public API.
 libm = { version = "0.2", optional = true, default-features = false }
 
+[dev-dependencies]
+# Property-based tests of the safety contract (bounded, finite, unchanged on error, no windup).
+# Dev-only: never in the published dependency tree.
+proptest = "1"
+
 [lints]
 workspace = true
 
