@@ -41,6 +41,7 @@
 //! # Ok::<(), ControlError>(())
 //! ```
 
+use crate::loops::Interpolate;
 use crate::{ControlError, Controller, OutputLimits, Real};
 
 /// The PID gains $k_p$, $k_i$, $k_d$ in parallel form.
@@ -215,6 +216,16 @@ impl<T: Real> Gains<T> {
     /// ```
     pub const fn derivative(&self) -> T {
         self.derivative
+    }
+}
+
+impl<T: Real> Interpolate<T> for Gains<T> {
+    fn interpolate(&self, other: &Self, fraction: T) -> Result<Self, ControlError> {
+        Self::parallel(
+            self.proportional.interpolate(&other.proportional, fraction)?,
+            self.integral.interpolate(&other.integral, fraction)?,
+            self.derivative.interpolate(&other.derivative, fraction)?,
+        )
     }
 }
 
@@ -574,6 +585,33 @@ impl<T: Real> Pid<T> {
     /// ```
     pub const fn gains(&self) -> Gains<T> {
         self.gains
+    }
+
+    /// Replaces the gains, for example from a [`Schedule`](crate::loops::Schedule).
+    ///
+    /// The change is bumpless in the integral term, because the integrator stores
+    /// $k_i \int e \mathrm{d}t$ rather than $\int e \mathrm{d}t$. The proportional and derivative terms
+    /// change at once.
+    ///
+    /// # Arguments
+    ///
+    /// * `gains` - The new gains $k_p$, $k_i$, $k_d$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::pid::{Gains, Pid};
+    /// use regulate::{ControlError, Controller, OutputLimits};
+    ///
+    /// let mut pid = Pid::new(Gains::parallel(0.0, 1.0, 0.0)?, OutputLimits::symmetric(10.0)?);
+    /// let before = pid.update(&1.0, &0.0, 1.0)?; // I = 1
+    /// pid.set_gains(Gains::parallel(0.0, 5.0, 0.0)?);
+    /// // The stored integral carries over; only the new increment uses k_i = 5.
+    /// assert_eq!(pid.update(&1.0, &0.0, 1.0)?, before + 5.0);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn set_gains(&mut self, gains: Gains<T>) {
+        self.gains = gains;
     }
 
     /// Returns the output limits.
@@ -1056,6 +1094,22 @@ mod tests {
             tracking_time: f64::NAN,
         };
         assert_eq!(builder.anti_windup(scheme).build(), Err(ControlError::NonFinite));
+    }
+
+    #[test]
+    fn gains_interpolate_and_set_gains_is_bumpless() {
+        let low = Gains::parallel(1.0, 2.0, 0.0).unwrap();
+        let high = Gains::parallel(3.0, 4.0, 2.0).unwrap();
+        assert_eq!(
+            low.interpolate(&high, 0.5).unwrap(),
+            Gains::parallel(2.0, 3.0, 1.0).unwrap()
+        );
+        let mut controller = pid(0.0, 1.0, 0.0);
+        controller.update(&1.0, &1.0, 0.1).unwrap();
+        controller.state.integral = 0.7;
+        controller.set_gains(Gains::parallel(0.0, 9.0, 0.0).unwrap());
+        assert_eq!(controller.state.integral, 0.7);
+        assert_eq!(controller.update(&1.0, &1.0, 0.1).unwrap(), 0.7);
     }
 
     #[test]
