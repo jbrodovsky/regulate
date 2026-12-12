@@ -13,7 +13,8 @@
 //!
 //! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling), `compensator`
 //!   (lead-lag, notch; needs the `std` or `libm` feature)
-//! - Tier 2: [`linear`] (LQR, LQI, LQG with `estimate`, pole placement)
+//! - Tier 2: `linear` (needs `std` or `libm`; state-space models with zero-order-hold discretization; LQR, LQI and
+//!   pole placement planned)
 //! - Tier 3: [`geometric`] (SO(3) and SE(3)), [`nonlinear`] (SMC, INDI), [`allocation`], and
 //!   [`mpc`] after v1
 //!
@@ -58,6 +59,7 @@ pub mod controller;
 pub mod error;
 pub mod geometric;
 pub mod limits;
+#[cfg(any(feature = "std", feature = "libm"))]
 pub mod linear;
 pub mod loops;
 pub mod metrics;
@@ -73,5 +75,8 @@ pub use controller::Controller;
 pub use error::ControlError;
 /// Re-export of the output limits every actuator-commanding controller carries.
 pub use limits::OutputLimits;
+/// Re-export of the linear algebra crate in the public API, pinned to the version `regulate`
+/// uses, so tier 2 users can name matrix types without a separate dependency.
+pub use nalgebra;
 /// Re-export of the scalar trait tier 1 controllers are generic over.
 pub use real::Real;

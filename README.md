@@ -69,7 +69,7 @@ docs/           user guide (MkDocs); docs/design.md records design decisions
 
 ## Dimensions and embedded strategy
 
-The same strategy as `estimate`: every matrix-valued controller is written against nalgebra's `D: Dim`. `Const<N>` gives stack-allocated, `no_std` controllers whose gain shapes are checked at compile time; `Dyn` gives heap-backed research controllers behind the `alloc` feature, with shapes checked at runtime and reported as `ControlError::DimensionMismatch`.
+Matrix-valued controllers use nalgebra's statically sized `SMatrix` with const generics: stack-allocated, `no_std` controllers whose gain shapes are checked at compile time. Heap-backed `Dyn` sizes behind the `alloc` feature are planned, with shapes checked at runtime and reported as `ControlError::DimensionMismatch`.
 
 Feature flags:
 
