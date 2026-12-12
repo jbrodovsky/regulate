@@ -10,6 +10,9 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- Feedforward: `loops::Feedforward` ($u_{ff} = k_r r + k_v \dot r$) and
+  `Pid::update_with_feedforward`, which adds it before saturation so limits and anti-windup see
+  the total.
 - `loops::Schedule`: a fixed-size gain schedule, linearly interpolated and held at its ends,
   over any `loops::Interpolate` value (scalars and `pid::Gains`). `Pid::set_gains` applies it.
 - `pid::Pid`: discrete PID in parallel or ideal form (`pid::Gains`), derivative on measurement

@@ -462,8 +462,8 @@ struct State<T: Real> {
 /// The parts of one step of the law, before anti-windup.
 struct Terms<T> {
     error: T,
-    /// $k_p e_k - k_d D_k$: everything except the integral.
-    proportional_and_derivative: T,
+    /// $k_p e_k - k_d D_k + u_{\text{ff}}$: everything except the integral.
+    non_integral: T,
     filtered_derivative: T,
 }
 
@@ -747,10 +747,67 @@ impl<T: Real> Pid<T> {
         check_finite(&[applied_output])?;
         let terms = self.terms(setpoint, measurement, time_step);
         let output = self.limits.clamp(applied_output);
-        let integral = output - terms.proportional_and_derivative;
+        let integral = output - terms.non_integral;
         check_finite(&[integral, terms.filtered_derivative])?;
         self.commit(integral, &terms, measurement, output);
         Ok(())
+    }
+
+    /// Advances the law by one step with a feedforward term added before saturation.
+    ///
+    /// ```math
+    /// v_k = k_p e_k + I_k - k_d D_k + u_{\text{ff}, k}
+    /// ```
+    ///
+    /// The output and rate limits and the anti-windup scheme act on the total, so a large
+    /// feedforward term cannot wind up the integrator. Compute $u_{\text{ff}}$ with
+    /// [`Feedforward`](crate::loops::Feedforward) or your own model.
+    /// [`update`](Controller::update) is this method with $u_{\text{ff}} = 0$.
+    ///
+    /// # Arguments
+    ///
+    /// * `setpoint` - The reference $r_k$.
+    /// * `measurement` - The measurement $y_k$.
+    /// * `feedforward` - The feedforward command $u_{\text{ff}, k}$.
+    /// * `time_step` - The time $\Delta t_k$ since the previous update, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// The bounded command $u_k$.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$ or the result would be, and
+    /// [`ControlError::InvalidParameter`] if `time_step` is not positive. The state is unchanged
+    /// on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::pid::{Gains, Pid};
+    /// use regulate::{ControlError, OutputLimits};
+    ///
+    /// let mut pid = Pid::new(Gains::parallel(1.0, 0.0, 0.0)?, OutputLimits::symmetric(2.0)?);
+    /// assert_eq!(pid.update_with_feedforward(1.0, 0.5, 1.0, 0.01)?, 1.5);
+    /// assert_eq!(pid.update_with_feedforward(1.0, 0.5, 5.0, 0.01)?, 2.0); // saturated
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn update_with_feedforward(
+        &mut self,
+        setpoint: T,
+        measurement: T,
+        feedforward: T,
+        time_step: T,
+    ) -> Result<T, ControlError> {
+        check_inputs(setpoint, measurement, time_step)?;
+        check_finite(&[feedforward])?;
+        let mut terms = self.terms(setpoint, measurement, time_step);
+        terms.non_integral += feedforward;
+        let (integral, output) = self.integrate(&terms, time_step);
+        let unsaturated = terms.non_integral + integral;
+        check_finite(&[unsaturated, integral, output, terms.filtered_derivative])?;
+        self.commit(integral, &terms, measurement, output);
+        Ok(output)
     }
 
     /// Returns the error and the proportional and derivative terms of step $k$.
@@ -759,7 +816,7 @@ impl<T: Real> Pid<T> {
         let filtered_derivative = self.filtered_derivative(measurement, time_step);
         Terms {
             error,
-            proportional_and_derivative: self.gains.proportional * error - self.gains.derivative * filtered_derivative,
+            non_integral: self.gains.proportional * error - self.gains.derivative * filtered_derivative,
             filtered_derivative,
         }
     }
@@ -788,7 +845,7 @@ impl<T: Real> Pid<T> {
     /// Returns the integrator $I_k$ and command $u_k$ after anti-windup.
     fn integrate(&self, terms: &Terms<T>, time_step: T) -> (T, T) {
         let integral = self.state.integral + self.gains.integral * terms.error * time_step;
-        let unsaturated = terms.proportional_and_derivative + integral;
+        let unsaturated = terms.non_integral + integral;
         let output = self.saturate(unsaturated, time_step);
         match self.anti_windup {
             AntiWindup::Clamping => {
@@ -796,7 +853,7 @@ impl<T: Real> Pid<T> {
                 let winding_up = self.gains.integral * terms.error * excess > T::ZERO;
                 if winding_up {
                     let held = self.state.integral;
-                    let held_output = self.saturate(terms.proportional_and_derivative + held, time_step);
+                    let held_output = self.saturate(terms.non_integral + held, time_step);
                     (held, held_output)
                 } else {
                     (integral, output)
@@ -845,14 +902,7 @@ impl<T: Real> Controller for Pid<T> {
     type Output = T;
 
     fn update(&mut self, setpoint: &T, measurement: &T, time_step: T) -> Result<T, ControlError> {
-        let (setpoint, measurement) = (*setpoint, *measurement);
-        check_inputs(setpoint, measurement, time_step)?;
-        let terms = self.terms(setpoint, measurement, time_step);
-        let (integral, output) = self.integrate(&terms, time_step);
-        let unsaturated = terms.proportional_and_derivative + integral;
-        check_finite(&[unsaturated, integral, output, terms.filtered_derivative])?;
-        self.commit(integral, &terms, measurement, output);
-        Ok(output)
+        self.update_with_feedforward(*setpoint, *measurement, T::ZERO, time_step)
     }
 
     fn reset(&mut self) {
@@ -1110,6 +1160,23 @@ mod tests {
         controller.set_gains(Gains::parallel(0.0, 9.0, 0.0).unwrap());
         assert_eq!(controller.state.integral, 0.7);
         assert_eq!(controller.update(&1.0, &1.0, 0.1).unwrap(), 0.7);
+    }
+
+    #[test]
+    fn feedforward_is_saturated_with_the_law() {
+        let gains = Gains::parallel(0.0, 1.0, 0.0).unwrap();
+        let mut controller = Pid::new(gains, OutputLimits::symmetric(1.0).unwrap());
+        // Feedforward alone saturates: clamping must hold the integrator.
+        for _ in 0..50 {
+            assert_eq!(controller.update_with_feedforward(1.0, 0.0, 2.0, 0.1).unwrap(), 1.0);
+        }
+        assert_eq!(controller.state.integral, 0.0);
+        let before = controller;
+        assert_eq!(
+            controller.update_with_feedforward(1.0, 0.0, f64::NAN, 0.1),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(controller, before);
     }
 
     #[test]
