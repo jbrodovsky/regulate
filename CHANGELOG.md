@@ -10,6 +10,10 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- `pid::Pid`: discrete PID in parallel or ideal form (`pid::Gains`), derivative on measurement
+  with a first-order derivative filter, and output limits. Built with `Pid::new` or
+  `Pid::builder`.
+- `OutputLimits`, the output bounds every actuator-commanding controller carries.
 - The `Controller` trait: `update(&setpoint, &measurement, time_step)` and `reset`, with
   associated `Scalar`, `Setpoint`, `Measurement` and `Output` types.
 - The sealed `Real` scalar trait for `f32` and `f64`. The `libm` feature now pulls in the `libm`
