@@ -55,6 +55,14 @@ the two crates are meant to feel like one stack.
     later, in their own change, without breaking static users. nalgebra is 0.35, matching
     `estimate`, re-exported as `regulate::nalgebra`. nalgebra implements `RealField` for floats
     only with `std` or `libm`, so `linear` needs one of them.
+12. **Dependency policy** (#34, James 2026-12-09): `regulate` stays 0.x until every crate that
+    appears in its public API is 1.0, so a 1.0 `regulate` never forces a breaking upgrade on
+    users through a dependency. Today that is nalgebra (re-exported; simba and num-traits come
+    with it). We wait for upstream 1.0 rather than wrapping nalgebra in our own types; #36 tracks
+    it. Using mature 0.x crates before 1.0 is fine. If nalgebra stays 0.x, pinning one specific
+    minor version and declaring 1.0 is the fallback, decided then. Internal-only dependencies
+    (`libm`) and dev-dependencies (`proptest`) do not count. Every new dependency is justified in
+    its PR and, if public, recorded here.
 
 ## Open
 
