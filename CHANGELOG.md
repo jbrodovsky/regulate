@@ -10,6 +10,8 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- `linear::solve_dare`: the discrete algebraic Riccati equation by the structured doubling
+  algorithm, and `ControlError::NotConverged` for solvers that fail to converge.
 - nalgebra 0.35 (static sizes), re-exported as `regulate::nalgebra`, and `linear`:
   `ContinuousStateSpace`, `DiscreteStateSpace`, and exact zero-order-hold discretization.
 - Feedforward: `loops::Feedforward` ($u_{ff} = k_r r + k_v \dot r$) and
