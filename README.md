@@ -94,7 +94,7 @@ pub trait Controller {
 
 - **Time is explicit.** Controllers are discrete-time and take the time step on every update, so jittery embedded schedulers and variable-rate simulations both work, and a non-positive step is a `ControlError`, not a division by zero.
 - **Scalars first, matrices second.** Tier 1 (PID and friends) is generic over a float scalar and needs no linear algebra. Tier 2 brings in nalgebra, pinned to the same minor version as `estimate`, so a state estimate and a gain matrix can be multiplied without conversion.
-- **`estimate` integration is a feature.** LQG and estimate-fed controllers live behind an `estimate` feature, so a PID-only firmware build never pulls in the filter crate.
+- **No dependency on `estimate`.** Controllers take a state estimate as a plain vector, so LQG is an `estimate` filter's output passed to `StateFeedback` or `Lqi`, and neither crate depends on the other.
 
 ### Crate layout
 
@@ -118,7 +118,6 @@ Feature flags:
 | `alloc`     | on      | `Dyn` dimensions (planned, tier 2)                          |
 | `libm`      | off     | float math for `no_std` targets                             |
 | `serde`     | off     | serialize gains, limits and configs (validated on load)     |
-| `estimate`  | off     | LQG and estimate-fed controllers (planned, tier 2)          |
 
 **Enforcement:** clippy denies `unwrap`, `expect`, `panic`, unchecked indexing, lossy `as` casts and unchecked integer arithmetic in the core, and `unsafe` is forbidden workspace-wide.
 
@@ -140,7 +139,7 @@ Controllers arrive in three tiers. Tier 1 is what most embedded loops need; tier
 | Building block        | Details                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------ |
 | Discrete LQR / LQI    | Gains from the discrete algebraic Riccati equation; LQI adds integral action on the tracking error |
-| LQG                   | LQR closed on an `estimate` Kalman filter's state estimate                           |
+| LQG                   | LQR or LQI fed any estimator's state estimate (composition, no extra type)           |
 | Pole placement        | Direct assignment of closed-loop eigenvalues                                         |
 | Lead-lag and notch    | Classical compensators discretized with Tustin (and prewarping)                      |
 

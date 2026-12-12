@@ -125,11 +125,15 @@ the two crates are meant to feel like one stack.
     the associated types, `update` and `reset` stay as they are through 1.0. Provided methods
     may still be added later, since that is not breaking; none is planned. The API review
     (docs/api-review.md) records the evidence.
+19. **LQG and `estimate`** (#23, James 2026-12-12): no `estimate` dependency. LQG is
+    composition, by the separation principle: any estimator's state estimate is passed as the
+    measurement to `linear::StateFeedback` or `linear::Lqi`. regulate defines no estimator type
+    or trait, so it stays independent of `estimate`'s manifold and Lie-group design. Revisit
+    once `estimate` ships, if a real use needs more than passing a vector. Geometric control
+    shares `estimate`'s conventions (decision 15) the same way, through nalgebra's types.
 
 ## Open
 
-- **`estimate` integration.** An optional `estimate` dependency behind a feature, pinned to the
-  same nalgebra minor version, so an LQG controller takes a `KalmanFilter` belief directly.
 - **Thrust-vectored pose control.** Lee's SE(3) law for a body that thrusts along one axis
   (multirotors): reference attitude from the desired force and a heading, with the reference's
   angular velocity and acceleration from jerk and snap, or a documented approximation.
