@@ -10,6 +10,8 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- `allocation`: `pseudo_inverse`, `redistributed_pseudo_inverse` and box-constrained
+  `weighted_least_squares` (active set, `WlsConfig`); needs `std` or `libm`.
 - `nonlinear::Indi`: incremental nonlinear dynamic inversion $u = u_0 + G^{-1}(\nu - \dot x_0)$
   for square effectiveness, with `nonlinear::IndiMeasurement` (needs `std` or `libm`).
 - `nonlinear::SlidingMode`: sliding mode control with a boundary layer on $s = \dot e + \lambda e$,
