@@ -59,4 +59,5 @@ extra_css:
 
 nav:
   - Home: index.md
+  - Examples: examples.md
   - Design decisions: design.md

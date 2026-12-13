@@ -1,9 +1,9 @@
 [workspace]
-members = ["regulate", "xtask"]
+members = ["regulate", "regulate-firmware", "xtask"]
 resolver = "3"
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 authors = ["James Brodovsky"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -121,3 +121,12 @@ unused_workspace_dependencies = "deny"
 
 [profile.test]
 opt-level = 2
+
+# The bare-metal example (`--profile firmware`, see regulate-firmware): optimized for size, as
+# microcontroller builds usually are. Fat LTO and one codegen unit let the linker drop what the
+# binary does not reach.
+[profile.firmware]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
