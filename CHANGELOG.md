@@ -8,6 +8,11 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-12
+
+Tier 1 complete: cascaded loops with saturation feedback, feedforward, gain scheduling, and
+lead-lag and notch compensators, with a user-guide chapter that walks through each block.
+
 ### Added
 
 - Cascaded loops: `loops::Cascade` connects an outer controller's command to an inner
@@ -27,6 +32,8 @@ minor version bump (0.x) may contain breaking changes.
 - `compensator::LeadLag` and `compensator::Notch`: Tustin-discretized with prewarping,
   coefficients recomputed only when the time step changes. Need the `std` or `libm` feature.
 - `Real::PI`.
+- The tier 1 user-guide chapter: PID, feedforward, gain scheduling, cascades and compensators,
+  with their equations and the contract every block follows.
 
 ## [0.1.0] - 2026-12-12
 
@@ -74,5 +81,6 @@ loop, and examples on the desktop and a Cortex-M4F.
 
 A placeholder release that reserved the crate name on crates.io.
 
-[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jbrodovsky/regulate/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jbrodovsky/regulate/releases/tag/v0.1.0
