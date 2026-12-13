@@ -39,17 +39,33 @@ the two crates are meant to feel like one stack.
 9. **Tier 1 scalar trait** (#2): our own sealed `Real` trait, implemented for `f32` and `f64`
    only. It keeps num-traits and simba out of the tier 1 public API, so a PID-only user never
    sees a pre-1.0 type, and being sealed lets us add methods without a breaking change.
-   Arithmetic, comparison, `abs`, `min`, `max`, `clamp` and `is_finite` need no features;
-   `sqrt`, `exp` and `tan` need `std` or `libm` (the `libm` crate, internal only). Tier 2 code
-   bounds `T: Real + nalgebra::RealField`. Name the generic scalar `T` so clippy's
-   `arithmetic_side_effects` allow-list applies.
-10. **Compensator time step** (#15, #16): lead-lag and notch filters take `time_step` on every
+   Arithmetic, comparison, `abs`, `min`, `max`, `clamp`, `is_finite` and the constants
+   (`ZERO`, `ONE`, `HALF`, `PI`) need no features; `sqrt`, `exp` and `tan` need `std` or
+   `libm` (the `libm` crate, internal only). Tier 2 code bounds `T: Real + nalgebra::RealField`.
+   Name the generic scalar `T` so clippy's `arithmetic_side_effects` allow-list applies.
+10. **Gain schedules** (#14, James 2026-12-12): `loops::Schedule<T, V, N>` is a fixed-size
+    table of strictly increasing breakpoints and their values, interpolated linearly and held
+    at the ends, with no allocation. It interpolates any value that implements the public
+    `loops::Interpolate<T>` trait, which ships for scalars and `pid::Gains`, so users can
+    schedule their own parameter structs. A schedule sits outside the controller and is applied
+    by a plain call each step, `pid.set_gains(schedule.evaluate(airspeed)?)`. Changing gains
+    is bumpless in the integral term because the integrator stores $k_i \int e$, not $\int e$.
+11. **Compensator time step** (#15, #16): lead-lag and notch filters take `time_step` on every
     update like every other block, and recompute their prewarped Tustin coefficients only when
     it differs from the previous call (one `tan`), so a steady loop rate costs nothing extra
     and a jittery scheduler stays correct. Direct form I state keeps past inputs and outputs
     meaningful across a coefficient change. Compensators carry no output limits: they shape
     signals, not actuators.
-11. **Tier 2 matrix sizes** (#18, James 2026-12-12): static sizes only for now. Tier 2 code uses
+12. **Feedforward** (#13, James 2026-12-12): feedforward enters a PID loop inside the law,
+    before saturation. `Pid::update_with_feedforward` computes
+    $v_k = k_p e_k + I_k - k_d D_k + u_{\text{ff}}$, and the output limits, rate limit and
+    anti-windup act on that total, so the integrator cannot wind up against a feedforward that
+    saturates the actuator. `loops::Feedforward` computes the linear term
+    $u_{\text{ff}} = k_r r + k_v \dot{r}$, but any model-based term can be passed in.
+    `Controller::update` is the same law with $u_{\text{ff}} = 0$, and
+    `Pid::track_with_feedforward` keeps the switch from manual bumpless while feedforward is
+    active.
+13. **Tier 2 matrix sizes** (#18, James 2026-12-12): static sizes only for now. Tier 2 code uses
     nalgebra `SMatrix`/`SVector` with const generics ($N$ states, $M$ inputs, $P$ outputs), so
     shapes are checked at compile time and nothing allocates. `Dyn` sizes behind `alloc` come
     later, in their own change, without breaking static users. nalgebra is 0.35, matching
