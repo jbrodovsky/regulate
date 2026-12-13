@@ -90,11 +90,30 @@ the two crates are meant to feel like one stack.
     later, in their own change, without breaking static users. nalgebra is 0.35, matching
     `estimate`, re-exported as `regulate::nalgebra`. nalgebra implements `RealField` for floats
     only with `std` or `libm`, so `linear` needs one of them.
+15. **Geometric control conventions** (#25, #26): attitudes are nalgebra `UnitQuaternion`s $R$
+    mapping body to world, angular velocity and torque are in the body frame, and the attitude
+    error is a right (body-frame) perturbation, all as in `estimate`'s `So3<T, Right>`, so an
+    `estimate` attitude estimate is a valid measurement with no conversion. There is no
+    `estimate` dependency; the shared vocabulary is nalgebra's types.
+    - The attitude law is Lee, Leok and McClamroch (2010): $e_R = \frac{1}{2}(R_d^\top R -
+      R^\top R_d)^\vee$ rather than $\operatorname{Log}(R_d^\top R)$, because it is smooth
+      everywhere (Log is not at a half turn), needs no transcendental functions, and carries
+      the almost-global stability proof. Scalar gains $k_R$, $k_\Omega$, as in that proof.
+    - `PoseController` is for fully actuated bodies (spacecraft with thrusters, underwater
+      vehicles, manipulator end effectors): a world-frame PD force with gravity and reference
+      feedforward, rotated into the body frame, alongside the attitude torque. Translation is
+      then linear and decoupled from attitude.
+    - Rejected for now: Lee's underactuated multirotor law, which builds the reference attitude
+      from the desired thrust direction and needs the reference's jerk and snap for exact
+      feedforward. It is an open item below.
 
 ## Open
 
 - **`estimate` integration.** An optional `estimate` dependency behind a feature, pinned to the
   same nalgebra minor version, so an LQG controller takes a `KalmanFilter` belief directly.
+- **Thrust-vectored pose control.** Lee's SE(3) law for a body that thrusts along one axis
+  (multirotors): reference attitude from the desired force and a heading, with the reference's
+  angular velocity and acceleration from jerk and snap, or a documented approximation.
 - **MPC solver trait** (after v1). The minimum interface that both an embedded QP solver and a
   desktop solver can implement.
 
