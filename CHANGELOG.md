@@ -8,6 +8,11 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- nalgebra 0.35 (static sizes), re-exported as `regulate::nalgebra`, and `linear`:
+  `ContinuousStateSpace`, `DiscreteStateSpace`, and exact zero-order-hold discretization.
+
 ## [0.2.0] - 2026-12-12
 
 Tier 1 complete: cascaded loops with saturation feedback, feedforward, gain scheduling, and

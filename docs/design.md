@@ -84,6 +84,12 @@ the two crates are meant to feel like one stack.
     - Rejected: back-solving the inner loop's realizable setpoint for the outer loop to track
       (exact, but it inverts the inner law and fails at $k_p = 0$), and setting the outer
       limits each step to the inner loop's unsaturated range (also an inversion, a step late).
+14. **Tier 2 matrix sizes** (#18, James 2026-12-12): static sizes only for now. Tier 2 code uses
+    nalgebra `SMatrix`/`SVector` with const generics ($N$ states, $M$ inputs, $P$ outputs), so
+    shapes are checked at compile time and nothing allocates. `Dyn` sizes behind `alloc` come
+    later, in their own change, without breaking static users. nalgebra is 0.35, matching
+    `estimate`, re-exported as `regulate::nalgebra`. nalgebra implements `RealField` for floats
+    only with `std` or `libm`, so `linear` needs one of them.
 
 ## Open
 
@@ -97,6 +103,6 @@ the two crates are meant to feel like one stack.
 - `no_std`, allocation-free, panic-free core. Enforced by clippy (`unwrap_used`, `expect_used`,
   `panic`, `indexing_slicing` denied) and a bare-metal CI build.
 - Static dispatch only; no `dyn Controller`.
-- nalgebra, once added, is public API and pinned to the same minor version as `estimate`.
+- nalgebra is public API and pinned to the same minor version as `estimate` (0.35).
 - Public docs follow one template (summary, `# Arguments`, `# Returns`, `# Errors`, a runnable
   `# Examples`), set out in AGENTS.md and enforced by `cargo xtask doc-lint` in CI.
