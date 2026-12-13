@@ -124,7 +124,9 @@ fn taylor<T: Real + RealField, const N: usize>(a: &SMatrix<T, N, N>, step: T) ->
 const MAX_DOUBLING_STEPS: usize = 64;
 
 /// Returns `Ok(())` if $M$ is symmetric to within a relative tolerance.
-fn check_symmetric<T: Real + RealField, const N: usize>(matrix: &SMatrix<T, N, N>) -> Result<(), ControlError> {
+pub(crate) fn check_symmetric<T: Real + RealField, const N: usize>(
+    matrix: &SMatrix<T, N, N>,
+) -> Result<(), ControlError> {
     let asymmetry = infinity_norm(&(matrix - matrix.transpose()));
     let tolerance =
         T::default_epsilon() * (T::ONE + T::ONE) * (T::ONE + T::ONE) * Real::max(T::ONE, infinity_norm(matrix));

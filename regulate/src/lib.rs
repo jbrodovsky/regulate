@@ -6,20 +6,20 @@
 //! a temperature loop are written the same way. The core is `no_std`, allocation-free and
 //! panic-free, so one API runs from a desktop simulation to a flight controller.
 //!
-//! **Status:** 0.3, tiers 1 and 2. The [`Controller`] trait, [`pid::Pid`], the [`loops`]
-//! structures (cascade, feedforward, gain scheduling), the lead-lag and notch compensators, and
-//! `linear` (state-space models, DARE, LQR, LQI and pole placement) are in place; further
-//! controllers arrive tier by tier, as laid out in the README roadmap.
-//! The API may change between minor versions before 1.0.
+//! **Status:** 0.4, tiers 1 to 3. Every tier in the README roadmap is in place, from
+//! [`pid::Pid`] and the [`loops`] structures through state feedback in `linear` to geometric,
+//! sliding mode, INDI and allocation control. MPC comes after 1.0. The API may change between
+//! minor versions before 1.0.
 //!
-//! Modules, grouped by roadmap tier (the tier 3 modules are still placeholders):
+//! Modules, grouped by roadmap tier. Those marked with an asterisk need the `std` or `libm`
+//! feature, for nalgebra's `RealField` or for $\tan$:
 //!
 //! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling)
-//! - Tier 2: `linear` (needs `std` or `libm`; state-space models with zero-order-hold
-//!   discretization, DARE, LQR, LQI and pole placement), `compensator` (lead-lag, notch;
-//!   needs the `std` or `libm` feature)
-//! - Tier 3: [`geometric`] (SO(3) and SE(3)), [`nonlinear`] (sliding mode; INDI with `std` or `libm`), `allocation` (needs `std` or `libm`), and
-//!   [`mpc`] after v1
+//! - Tier 2: `linear`* (state-space models with zero-order-hold discretization, DARE, LQR, LQI
+//!   and pole placement), `compensator`* (lead-lag, notch)
+//! - Tier 3: `geometric`* (attitude control on SO(3), pose control on SE(3)), [`nonlinear`]
+//!   (sliding mode; INDI*), `allocation`* (pseudo-inverse, redistribution, weighted least
+//!   squares), and [`mpc`] after v1
 //!
 //! For design and verification: [`plants`] (the [`plants::Plant`] trait for your own models, a
 //! fixed-step RK4 integrator and a few canonical plants) and [`metrics`] (step-response
@@ -61,6 +61,7 @@ pub mod allocation;
 pub mod compensator;
 pub mod controller;
 pub mod error;
+#[cfg(any(feature = "std", feature = "libm"))]
 pub mod geometric;
 pub mod limits;
 #[cfg(any(feature = "std", feature = "libm"))]

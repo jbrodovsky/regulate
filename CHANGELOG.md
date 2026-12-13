@@ -8,14 +8,31 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
+Tier 3 advanced control: geometric attitude control on SO(3) and pose control on SE(3), sliding
+mode control, incremental nonlinear dynamic inversion, and control allocation.
+
 ### Added
 
+- `geometric`: `AttitudeController`, geometric attitude tracking on SO(3) with the
+  singularity-free error $e_R = \tfrac{1}{2}(R_d^\top R - R^\top R_d)^\vee$ and gyroscopic and
+  reference feedforward, and `PoseController`, pose tracking on SE(3) for a fully actuated rigid
+  body (a body-frame `Wrench`), with `attitude_error` and the reference and state types. Attitudes
+  are nalgebra `UnitQuaternion`s with body-frame rates, matching `estimate`'s conventions. Needs
+  `std` or `libm`.
+- A property-based safety suite for the geometric controllers.
 - `allocation`: `pseudo_inverse`, `redistributed_pseudo_inverse` and box-constrained
   `weighted_least_squares` (active set, `WlsConfig`); needs `std` or `libm`.
 - `nonlinear::Indi`: incremental nonlinear dynamic inversion $u = u_0 + G^{-1}(\nu - \dot x_0)$
   for square effectiveness, with `nonlinear::IndiMeasurement` (needs `std` or `libm`).
 - `nonlinear::SlidingMode`: sliding mode control with a boundary layer on $s = \dot e + \lambda e$,
   with optional equivalent control (`update_with_equivalent`), and the `nonlinear::PhaseState` data type.
+
+### Changed
+
+- The `geometric` and `allocation` modules, placeholders until now, need the `std` or `libm`
+  feature, because nalgebra implements `RealField` for floats only with one of them.
 
 ## [0.3.0] - 2026-12-12
 
@@ -112,7 +129,8 @@ loop, and examples on the desktop and a Cortex-M4F.
 
 A placeholder release that reserved the crate name on crates.io.
 
-[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/jbrodovsky/regulate/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jbrodovsky/regulate/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jbrodovsky/regulate/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jbrodovsky/regulate/releases/tag/v0.1.0
