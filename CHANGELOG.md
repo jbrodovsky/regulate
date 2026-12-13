@@ -8,6 +8,11 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- `loops::Schedule`: a fixed-size gain schedule, linearly interpolated and held at its ends,
+  over any `loops::Interpolate` value (scalars and `pid::Gains`). `Pid::set_gains` applies it.
+
 ## [0.1.0] - 2026-12-12
 
 The first release: the `Controller` trait and tier 1 PID, with plants and metrics to check a
@@ -15,8 +20,6 @@ loop, and examples on the desktop and a Cortex-M4F.
 
 ### Added
 
-- `loops::Schedule`: a fixed-size gain schedule, linearly interpolated and held at its ends,
-  over any `loops::Interpolate` value (scalars and `pid::Gains`). `Pid::set_gains` applies it.
 - `pid::Pid`: discrete PID in parallel or ideal form (`pid::Gains`), derivative on measurement
   with a first-order derivative filter, and output limits. Built with `Pid::new` or
   `Pid::builder`.
