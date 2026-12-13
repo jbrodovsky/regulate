@@ -12,6 +12,9 @@ minor version bump (0.x) may contain breaking changes.
 
 - `loops::Schedule`: a fixed-size gain schedule, linearly interpolated and held at its ends,
   over any `loops::Interpolate` value (scalars and `pid::Gains`). `Pid::set_gains` applies it.
+- `compensator::LeadLag` and `compensator::Notch`: Tustin-discretized with prewarping,
+  coefficients recomputed only when the time step changes. Need the `std` or `libm` feature.
+- `Real::PI`.
 
 ## [0.1.0] - 2026-12-12
 

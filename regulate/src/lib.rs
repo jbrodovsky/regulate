@@ -13,8 +13,8 @@
 //! Planned modules, grouped by roadmap tier:
 //!
 //! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling)
-//! - Tier 2: [`linear`] (LQR, LQI, LQG with `estimate`, pole placement), [`compensator`]
-//!   (lead-lag, notch)
+//! - Tier 2: [`linear`] (LQR, LQI, LQG with `estimate`, pole placement), `compensator`
+//!   (lead-lag, notch; needs the `std` or `libm` feature)
 //! - Tier 3: [`geometric`] (SO(3) and SE(3)), [`nonlinear`] (SMC, INDI), [`allocation`], and
 //!   [`mpc`] after v1
 //!
@@ -53,6 +53,7 @@
 #![cfg_attr(not(any(feature = "std", test)), no_std)]
 
 pub mod allocation;
+#[cfg(any(feature = "std", feature = "libm"))]
 pub mod compensator;
 pub mod controller;
 pub mod error;
