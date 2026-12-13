@@ -15,7 +15,8 @@ url: "https://github.com/jbrodovsky/regulate"
 license:
   - MIT
   - Apache-2.0
-version: 0.0.1
+version: 0.1.0
+date-released: "2026-12-12"
 keywords:
   - control systems
   - pid

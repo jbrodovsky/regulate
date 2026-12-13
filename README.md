@@ -2,9 +2,11 @@
 
 Feedback control in Rust, written the way the math is written.
 
-> **Status:** placeholder, not yet published. The workspace, CI, lint policy and design
-> philosophy are in place; the crate builds for desktop and bare-metal targets, but no controller
-> is implemented yet. See the [roadmap](#roadmap).
+> **Status:** 0.1, tier 1 PID. The `Controller` trait and a PID controller (anti-windup,
+> derivative filter, output and rate limits, bumpless transfer) are in place, with canonical
+> plants and step-response metrics for checking a loop. The crate builds for desktop and
+> bare-metal targets. The API may change between minor versions before 1.0; see the
+> [roadmap](#roadmap) for what comes next.
 
 ## Thesis
 
@@ -13,6 +15,36 @@ Feedback control in Rust, written the way the math is written.
 It is the control half of an open GNC stack, and the companion to [`estimate`](https://github.com/jbrodovsky/estimate): `estimate` answers "where am I?", `regulate` answers "what do I command?". The two share conventions (nalgebra, `no_std`, manifolds, error contracts) so an LQG loop or a geometric attitude controller is an `estimate` filter feeding a `regulate` controller, with nothing in between.
 
 **Positioning:** the breadth of a controls textbook, with embedded deployability and safety guarantees. Existing Rust crates cover a single PID loop or desktop-only analysis; none offers a coherent, embedded-first family from PID through LQR to geometric control and allocation.
+
+## Quick start
+
+```toml
+[dependencies]
+regulate = "0.1"
+# On a microcontroller: regulate = { version = "0.1", default-features = false }
+```
+
+```rust
+use regulate::pid::{Gains, Pid};
+use regulate::{ControlError, Controller, OutputLimits};
+
+fn main() -> Result<(), ControlError> {
+    // A PI speed loop: k_p = 0.1 V/(rad/s), k_i = 1.05 V/rad, output limited to ±12 V.
+    let mut pid = Pid::new(Gains::parallel(0.1, 1.05, 0.0)?, OutputLimits::symmetric(12.0)?);
+    let (setpoint, time_step) = (300.0_f64, 1e-3);
+    let mut speed = 0.0;
+    for _ in 0..1_000 {
+        let voltage = pid.update(&setpoint, &speed, time_step)?; // bounded and finite, or an Err
+        speed += time_step * (47.6 * voltage - speed) / 0.095; // the motor, as a first-order lag
+    }
+    println!("speed after 1 s: {speed:.2} rad/s");
+    Ok(())
+}
+```
+
+The [examples](https://jbrodovsky.github.io/regulate/examples/) close the same loop around a
+full DC motor model, on the desktop (`cargo run -p regulate --example dc_motor_speed`) and as
+`no_std` firmware on a Cortex-M4F.
 
 ## Scope and non-goals
 
@@ -38,10 +70,11 @@ Non-goals for v1, stated up front to prevent scope creep:
 
 ## Architecture
 
-Three layers, each depending only on the one below: **systems** (plant models and signals), **controllers** (control laws), and **structures** (how controllers combine). The trait sketch below is a starting point, not a commitment; [docs/design.md](docs/design.md) records what is decided.
+Three layers, each depending only on the one below: **systems** (plant models and signals), **controllers** (control laws), and **structures** (how controllers combine). Every controller implements one trait; [docs/design.md](docs/design.md) records why it has this shape.
 
 ```rust
 pub trait Controller {
+    type Scalar: Real;                   // f32 or f64
     type Setpoint;
     type Measurement;                    // a raw sensor value, or a state estimate from `estimate`
     type Output;                         // always bounded
@@ -51,7 +84,7 @@ pub trait Controller {
         measurement: &Self::Measurement,
         time_step: Self::Scalar,
     ) -> Result<Self::Output, ControlError>;
-    fn reset(&mut self);                 // bumpless transfer and mode switches
+    fn reset(&mut self);                 // clears the state, keeps gains and limits
 }
 ```
 
@@ -62,9 +95,11 @@ pub trait Controller {
 ### Crate layout
 
 ```
-regulate/       core: controllers, structures, plants, metrics, ControlError (no_std)
-xtask/          repository tooling (`cargo xtask doc-lint`)
-docs/           user guide (MkDocs); docs/design.md records design decisions
+regulate/           core: controllers, structures, plants, metrics, ControlError (no_std)
+regulate/examples/  desktop examples
+regulate-firmware/  the PID example as no_std firmware for a Cortex-M4F (unpublished)
+xtask/              repository tooling (`cargo xtask doc-lint`)
+docs/               user guide (MkDocs); docs/design.md records design decisions
 ```
 
 ## Dimensions and embedded strategy
@@ -76,7 +111,7 @@ Feature flags:
 | Flag        | Default | Enables                                                     |
 | ----------- | ------- | ----------------------------------------------------------- |
 | `std`       | on      | `std` support (implies `alloc`)                             |
-| `alloc`     | on      | `Dyn` dimensions                                            |
+| `alloc`     | on      | `Dyn` dimensions (planned, tier 2)                          |
 | `libm`      | off     | float math for `no_std` targets                             |
 | `estimate`  | off     | LQG and estimate-fed controllers (planned, tier 2)          |
 | `serde`     | off     | serialization of gains and controller state (planned)       |
@@ -122,15 +157,17 @@ Every controller merges only with evidence that it does what its equation says.
 - **Analytic ground truth:** closed-loop poles match the design; LQR gains match a reference DARE solution; Tustin-discretized compensators match their continuous frequency response below Nyquist.
 - **Closed-loop metrics:** step responses (`regulate::plants`, `regulate::metrics`) checked for rise time, overshoot, settling time and steady-state error against the analytic values for canonical plants (first-order lag, mass-spring-damper, DC motor, double integrator).
 - **Safety properties:** property-based tests (`proptest`) that outputs stay within limits and finite for any finite input, that the integrator does not wind up under saturation, and that a failed step leaves the controller unchanged.
-- **Embedded:** the `no_std` bare-metal build and the panic lints from the previous section.
+- **Embedded:** the `no_std` bare-metal build, the panic lints from the previous section, and the PID firmware example, run on an emulated Cortex-M4F under QEMU and checked against the same loop on the host.
 
 ## Layout
 
 ```
-regulate/       core crate (no_std): controllers, structures, plants, metrics, ControlError
-xtask/          repository tooling (`cargo xtask doc-lint`)
-docs/           user guide (MkDocs); docs/design.md records design decisions
-mkdocs.yml      docs site config
+regulate/           core crate (no_std): controllers, structures, plants, metrics, ControlError
+regulate/examples/  desktop examples
+regulate-firmware/  the PID example as no_std firmware for a Cortex-M4F (unpublished)
+xtask/              repository tooling (`cargo xtask doc-lint`)
+docs/               user guide (MkDocs); docs/design.md records design decisions
+mkdocs.yml          docs site config
 ```
 
 Preview the docs with `uvx --with-requirements docs/requirements.txt mkdocs serve`.
