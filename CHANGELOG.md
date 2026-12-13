@@ -10,6 +10,7 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- `linear::ackermann_gain`: single-input pole placement by Ackermann's formula.
 - Discrete LQR and LQI: `linear::lqr_gain`, `linear::StateFeedback` (saturated $u = -K(x - x_r)$)
   and `linear::Lqi` (output-error integrator held while any input saturates).
 - `linear::solve_dare`: the discrete algebraic Riccati equation by the structured doubling

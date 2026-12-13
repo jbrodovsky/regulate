@@ -42,7 +42,7 @@
 //! # Ok::<(), ControlError>(())
 //! ```
 
-use nalgebra::{Cholesky, RealField, SMatrix, SVector};
+use nalgebra::{Cholesky, Complex, RealField, SMatrix, SVector};
 
 use crate::{ControlError, Controller, OutputLimits, Real};
 
@@ -729,6 +729,113 @@ pub fn lqr_gain<T: Real + RealField, const N: usize, const M: usize>(
     let gain = inverse * b.transpose() * solution * a;
     check_finite(&gain)?;
     Ok(gain)
+}
+
+/// Places the closed-loop poles of a single-input plant with Ackermann's formula.
+///
+/// Returns the gain $K$ for $u_k = -K x_k$ such that $A - B K$ has the requested poles:
+///
+/// ```math
+/// K = \begin{bmatrix} 0 & \cdots & 0 & 1 \end{bmatrix}
+///     \begin{bmatrix} B & A B & \cdots & A^{N-1} B \end{bmatrix}^{-1} \varphi(A),
+/// \qquad \varphi(A) = \prod_{i=1}^{N} (A - p_i I)
+/// ```
+///
+/// Complex poles must come in conjugate pairs so that $\varphi(A)$, and so $K$, is real. The
+/// formula is exact but ill-conditioned for large $N$ or nearly uncontrollable plants; prefer
+/// [`lqr_gain`] there. Multi-input placement is not provided.
+///
+/// # Arguments
+///
+/// * `a` - The state matrix $A$ (discrete or continuous; the poles are in the same domain).
+/// * `b` - The input column $B$.
+/// * `poles` - The $N$ desired closed-loop poles $p_i$.
+///
+/// # Returns
+///
+/// The $1 \times N$ gain $K$.
+///
+/// # Errors
+///
+/// - [`ControlError::NonFinite`] if an entry is NaN or $\pm\infty$.
+/// - [`ControlError::InvalidParameter`] if $(A, B)$ is uncontrollable or the poles are not
+///   closed under conjugation.
+///
+/// # Examples
+///
+/// Place both poles of a discrete double integrator at $z = 0.5$:
+///
+/// ```
+/// use nalgebra::{Complex, Matrix2, Vector2};
+/// use regulate::linear::ackermann_gain;
+/// use regulate::ControlError;
+///
+/// let a = Matrix2::new(1.0, 0.1, 0.0, 1.0);
+/// let b = Vector2::new(0.005, 0.1);
+/// let pole = Complex::new(0.5, 0.0);
+/// let gain = ackermann_gain(&a, &b, &[pole, pole])?;
+/// let closed_loop = a - b * gain;
+/// // Characteristic polynomial (z - 0.5)^2: trace 1, determinant 0.25.
+/// assert!((closed_loop.trace() - 1.0_f64).abs() < 1e-9);
+/// assert!((closed_loop.determinant() - 0.25_f64).abs() < 1e-9);
+/// # Ok::<(), ControlError>(())
+/// ```
+pub fn ackermann_gain<T: Real + RealField, const N: usize>(
+    a: &SMatrix<T, N, N>,
+    b: &SVector<T, N>,
+    poles: &[Complex<T>; N],
+) -> Result<SMatrix<T, 1, N>, ControlError> {
+    check_finite(a)?;
+    check_finite(b)?;
+    if poles
+        .iter()
+        .any(|pole| !(Real::is_finite(pole.re) && Real::is_finite(pole.im)))
+    {
+        return Err(ControlError::NonFinite);
+    }
+    let polynomial = desired_polynomial(a, poles)?;
+    let mut last_row = SVector::<T, N>::zeros();
+    if let Some(last) = last_row.as_mut_slice().last_mut() {
+        *last = T::ONE;
+    }
+    let inverse = controllability(a, b)
+        .try_inverse()
+        .ok_or(ControlError::InvalidParameter)?;
+    let gain = last_row.transpose() * inverse * polynomial;
+    check_finite(&gain).map_err(|_| ControlError::InvalidParameter)?;
+    Ok(gain)
+}
+
+/// Returns $\varphi(A) = \prod_i (A - p_i I)$, or [`ControlError::InvalidParameter`] if it is not
+/// real (the poles are not closed under conjugation).
+fn desired_polynomial<T: Real + RealField, const N: usize>(
+    a: &SMatrix<T, N, N>,
+    poles: &[Complex<T>; N],
+) -> Result<SMatrix<T, N, N>, ControlError> {
+    let complex_a: SMatrix<Complex<T>, N, N> = a.map(|entry| Complex::new(entry, T::ZERO));
+    let identity = SMatrix::<Complex<T>, N, N>::identity();
+    let product = poles
+        .iter()
+        .fold(identity, |product, pole| product * (complex_a - identity * *pole));
+    let real = product.map(|entry| entry.re);
+    let imaginary = product.map(|entry| entry.im);
+    let tolerance = Real::sqrt(T::default_epsilon()) * Real::max(T::ONE, infinity_norm(&real));
+    if infinity_norm(&imaginary) <= tolerance {
+        Ok(real)
+    } else {
+        Err(ControlError::InvalidParameter)
+    }
+}
+
+/// Returns the controllability matrix $\begin{bmatrix} B & A B & \cdots & A^{N-1} B \end{bmatrix}$.
+fn controllability<T: Real + RealField, const N: usize>(a: &SMatrix<T, N, N>, b: &SVector<T, N>) -> SMatrix<T, N, N> {
+    let mut matrix = SMatrix::<T, N, N>::zeros();
+    let mut column = *b;
+    for mut target in matrix.column_iter_mut() {
+        target.copy_from(&column);
+        column = a * column;
+    }
+    matrix
 }
 
 /// Returns [`ControlError::InvalidParameter`] unless `time_step` is positive and finite.
@@ -1445,5 +1552,37 @@ mod tests {
         );
         assert_eq!(controller.integral(), &Vector1::new(0.0));
         assert!(controller.state_gain()[0] > 0.0 && controller.integral_gain()[0] < 0.0);
+    }
+
+    #[test]
+    fn ackermann_places_complex_conjugate_poles() {
+        let plant = oscillator().discretize(0.1).unwrap();
+        let b = Vector2::new(plant.b()[0], plant.b()[1]);
+        let poles = [Complex::new(0.6, 0.2), Complex::new(0.6, -0.2)];
+        let gain = ackermann_gain(plant.a(), &b, &poles).unwrap();
+        let closed_loop = plant.a() - b * gain;
+        // (z - 0.6)^2 + 0.04: trace 1.2, determinant 0.4.
+        assert!((closed_loop.trace() - 1.2).abs() < 1e-9);
+        assert!((closed_loop.determinant() - 0.4).abs() < 1e-9);
+    }
+
+    #[test]
+    fn ackermann_rejects_bad_poles_and_uncontrollable_plants() {
+        let a = Matrix2::new(1.0, 0.1, 0.0, 1.0);
+        let b = Vector2::new(0.005, 0.1);
+        let unpaired = [Complex::new(0.5, 0.3), Complex::new(0.5, 0.3)];
+        assert_eq!(ackermann_gain(&a, &b, &unpaired), Err(ControlError::InvalidParameter));
+        let not_finite = [Complex::new(f64::NAN, 0.0), Complex::new(0.5, 0.0)];
+        assert_eq!(ackermann_gain(&a, &b, &not_finite), Err(ControlError::NonFinite));
+        let diagonal = Matrix2::new(0.5, 0.0, 0.0, 0.8);
+        let real = [Complex::new(0.1, 0.0), Complex::new(0.2, 0.0)];
+        assert_eq!(
+            ackermann_gain(&diagonal, &Vector2::new(1.0, 0.0), &real),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(
+            ackermann_gain(&a, &Vector2::new(f64::INFINITY, 0.0), &real),
+            Err(ControlError::NonFinite)
+        );
     }
 }
