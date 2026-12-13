@@ -10,6 +10,11 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- Cascaded loops: `loops::Cascade` connects an outer controller's command to an inner
+  controller's setpoint and implements `Controller`, so cascades nest. The inner loop reports
+  its saturation (`limits::Saturation` through the `limits::Saturating` trait) and the outer
+  loop holds its integrator in that direction (`loops::Inhibit`), so it does not wind up while
+  the inner loop is saturated. `Pid` implements both traits.
 - Feedforward: `loops::Feedforward` ($u_{ff} = k_r r + k_v \dot r$) and
   `Pid::update_with_feedforward`, which adds it before saturation so limits and anti-windup see
   the total. `Pid::track_with_feedforward` keeps the manual-to-automatic switch bumpless with
