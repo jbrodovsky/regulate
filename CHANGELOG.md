@@ -8,6 +8,11 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- `nonlinear::SlidingMode`: sliding mode control with a boundary layer on $s = \dot e + \lambda e$,
+  with optional equivalent control (`update_with_equivalent`), and the `nonlinear::PhaseState` data type.
+
 ## [0.3.0] - 2026-12-12
 
 Tier 2 model-based design: discrete state-space models with exact zero-order-hold
