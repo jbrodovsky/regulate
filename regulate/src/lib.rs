@@ -6,9 +6,10 @@
 //! a temperature loop are written the same way. The core is `no_std`, allocation-free and
 //! panic-free, so one API runs from a desktop simulation to a flight controller.
 //!
-//! **Status:** 0.1, tier 1 PID. The [`Controller`] trait and [`pid::Pid`] are in place;
-//! further controllers arrive tier by tier, as laid out in the README roadmap. The API may
-//! change between minor versions before 1.0.
+//! **Status:** 0.2, tier 1 complete. The [`Controller`] trait, [`pid::Pid`], the [`loops`]
+//! structures (cascade, feedforward, gain scheduling) and the lead-lag and notch compensators
+//! are in place; further controllers arrive tier by tier, as laid out in the README roadmap.
+//! The API may change between minor versions before 1.0.
 //!
 //! Planned modules, grouped by roadmap tier:
 //!
