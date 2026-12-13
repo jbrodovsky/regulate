@@ -8,6 +8,11 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-12
+
+The first release: the `Controller` trait and tier 1 PID, with plants and metrics to check a
+loop, and examples on the desktop and a Cortex-M4F.
+
 ### Added
 
 - `pid::Pid`: discrete PID in parallel or ideal form (`pid::Gains`), derivative on measurement
@@ -24,10 +29,19 @@ minor version bump (0.x) may contain breaking changes.
   (`rk4_step`), and canonical plants (first-order lag, mass-spring-damper, DC motor, double
   integrator), all generic over `Real`.
 - `metrics`: step-response metrics (rise time, overshoot, settling time, steady-state error).
-- The workspace: the `no_std` core crate `regulate` and `xtask`.
+- The `dc_motor_speed` example: a PI speed loop on a DC motor, checked against its first-order
+  design, with anti-windup compared against a limit applied as a wrapper, and bumpless transfer
+  from manual with `Pid::track`. It exits non-zero if a result leaves its bounds.
+- `regulate-firmware` (unpublished): the same loop in `f32` as `no_std` firmware for
+  `thumbv7em-none-eabihf`, with no allocator, computing its step-response metrics on the target.
+- The `examples` CI job, which runs every example; the `bare-metal` job, which now also lints,
+  builds and sizes the firmware; and the `qemu` job, which runs the firmware on an emulated
+  Cortex-M4F and checks its output against the same loop on the host.
+- A user-guide page for the examples, with code pulled from the compiled sources.
+- The workspace: the `no_std` core crate `regulate`, `regulate-firmware` and `xtask`.
 - `ControlError`, with the unchanged-on-error contract, and documented placeholder modules for
-  every roadmap tier: `pid`, `loops`, `linear`, `compensator`, `geometric`, `nonlinear`,
-  `allocation` and `mpc`.
+  the later tiers: `loops`, `linear`, `compensator`, `geometric`, `nonlinear`, `allocation` and
+  `mpc`.
 - The `std`, `alloc` and `libm` features. The core builds for `thumbv7em-none-eabihf`.
 - The lint policy, doc-comment standard (`cargo xtask doc-lint`), KaTeX math in rustdoc, CI and
   a `justfile` that mirrors it, all shared with `estimate`.
@@ -36,4 +50,9 @@ minor version bump (0.x) may contain breaking changes.
 - Community files: CONTRIBUTING, CITATION, CODE_OF_CONDUCT, SECURITY, and issue and pull
   request templates.
 
-[Unreleased]: https://github.com/jbrodovsky/regulate/commits/main
+## [0.0.1] - 2026-12-09
+
+A placeholder release that reserved the crate name on crates.io.
+
+[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jbrodovsky/regulate/releases/tag/v0.1.0

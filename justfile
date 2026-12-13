@@ -12,7 +12,7 @@ default:
     @just --list
 
 # Every CI job, in order.
-ci: fmt clippy test coverage rustdoc doc-lint user-guide bare-metal
+ci: fmt clippy test examples coverage rustdoc doc-lint user-guide bare-metal qemu
 
 # rustfmt: check formatting.
 fmt:
@@ -29,21 +29,27 @@ clippy: clippy-default clippy-no-std clippy-no-std-alloc clippy-no-std-libm
 clippy-default:
     cargo clippy --workspace --all-targets
 
+# The firmware example is excluded from the no_std rows so its dependency on the core does not
+# unify extra features in; `bare-metal` lints it for the target.
 # clippy (no_std)
 clippy-no-std:
-    cargo clippy --workspace --all-targets --no-default-features
+    cargo clippy --workspace --exclude regulate-firmware --all-targets --no-default-features
 
 # clippy (no_std + alloc)
 clippy-no-std-alloc:
-    cargo clippy --workspace --all-targets --no-default-features --features alloc
+    cargo clippy --workspace --exclude regulate-firmware --all-targets --no-default-features --features alloc
 
 # clippy (no_std + libm)
 clippy-no-std-libm:
-    cargo clippy --workspace --all-targets --no-default-features --features libm
+    cargo clippy --workspace --exclude regulate-firmware --all-targets --no-default-features --features libm
 
 # test (unit tests, property tests and doctests)
 test:
     cargo test --workspace
+
+# examples: run every example; each exits non-zero if a result leaves its bounds.
+examples:
+    for file in regulate/examples/*.rs; do cargo run --release -p regulate --example "$(basename "$file" .rs)" || exit 1; done
 
 # coverage: unit and property tests of the core, gated at 90% (tarpaulin.toml). Report in
 # target/coverage/tarpaulin-report.html. Needs `cargo install cargo-tarpaulin`.
@@ -62,6 +68,19 @@ doc-lint:
 user-guide:
     uvx --with-requirements docs/requirements.txt mkdocs build --strict
 
-# bare metal (thumbv7em-none-eabihf): any std use in the core fails to link.
+# Any std use in the core fails to link. Then the PID firmware example is linted for the target,
+# built and measured.
+# bare metal (thumbv7em-none-eabihf): the core and the PID firmware.
 bare-metal:
     cargo build -p regulate --no-default-features --features libm --target thumbv7em-none-eabihf
+    cargo clippy -p regulate-firmware --target thumbv7em-none-eabihf
+    cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
+    size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware
+
+# Needs `qemu-system-arm` (Debian and Ubuntu: `sudo apt install qemu-system-arm`).
+# PID firmware under QEMU (Cortex-M4F), checked against the same loop on the host.
+qemu:
+    cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
+    timeout 300 qemu-system-arm -machine mps2-an386 -nographic -semihosting-config enable=on,target=native -icount shift=0 -kernel target/thumbv7em-none-eabihf/firmware/regulate-firmware > target/firmware-qemu.txt
+    cat target/firmware-qemu.txt
+    cargo run --release -p regulate-firmware -- --compare target/firmware-qemu.txt

@@ -7,9 +7,11 @@ Controllers only ever see the plant through its model and its measurements. Buil
 and every command is bounded and finite. One `no_std`, panic-free API runs from a desktop
 simulation to a flight controller.
 
-!!! warning "Status: placeholder"
-    Not yet published. The workspace, CI and design philosophy are in place; no controller is
-    implemented yet.
+!!! warning "Status: 0.1, tier 1 PID"
+    The `Controller` trait and a PID controller (anti-windup, derivative filter, output and rate
+    limits, bumpless transfer) are in place, with canonical plants and step-response metrics for
+    checking a loop. The API is not stable before 1.0. See the [examples](examples.md) for a
+    closed loop on the desktop and on a Cortex-M4F.
 
 ## The loop
 
