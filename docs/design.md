@@ -65,13 +65,30 @@ the two crates are meant to feel like one stack.
     `Controller::update` is the same law with $u_{\text{ff}} = 0$, and
     `Pid::track_with_feedforward` keeps the switch from manual bumpless while feedforward is
     active.
+13. **Cascade saturation feedback** (#12, James 2026-12-12): the inner loop reports which
+    limit held its last command, as a `limits::Saturation` (`Unsaturated`, `Lower`, `Upper`)
+    through the `limits::Saturating` trait. The outer loop takes it through the
+    `loops::Inhibit` trait: `inhibit(direction)` holds its integrator for the next update in
+    the direction the inner loop cannot follow, which is conditional integration across the
+    two loops. A rate limit counts as saturation. The loops share no types beyond the enum.
+    - The hold is a one-shot call, not an argument to `update`, so it composes with every
+      update variant (`update_with_feedforward` included) without multiplying methods. A failed
+      update leaves it pending, per the unchanged-on-error contract.
+    - `loops::Cascade<Outer, Inner>` makes those calls each step and implements `Controller`,
+      with the measurement as the pair `(outer, inner)`. It steps a copy of the outer loop and
+      commits it only once the inner loop succeeds, so a failed update leaves both unchanged.
+      A cascade is itself `Saturating` and `Inhibit`, so cascades nest.
+    - It assumes the inner loop is direct-acting (a higher setpoint raises its command), as a
+      `Pid` with non-negative gains is. Both loops run at one rate; a slower outer loop makes
+      the same calls by hand.
+    - Rejected: back-solving the inner loop's realizable setpoint for the outer loop to track
+      (exact, but it inverts the inner law and fails at $k_p = 0$), and setting the outer
+      limits each step to the inner loop's unsaturated range (also an inversion, a step late).
 
 ## Open
 
 - **`estimate` integration.** An optional `estimate` dependency behind a feature, pinned to the
   same nalgebra minor version, so an LQG controller takes a `KalmanFilter` belief directly.
-- **Cascade saturation feedback.** How an inner loop's saturation is reported to the outer loop
-  for anti-windup without coupling their types.
 - **MPC solver trait** (after v1). The minimum interface that both an embedded QP solver and a
   desktop solver can implement.
 

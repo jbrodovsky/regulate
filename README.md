@@ -44,7 +44,8 @@ fn main() -> Result<(), ControlError> {
 
 The [examples](https://jbrodovsky.github.io/regulate/examples/) close the same loop around a
 full DC motor model, on the desktop (`cargo run -p regulate --example dc_motor_speed`) and as
-`no_std` firmware on a Cortex-M4F.
+`no_std` firmware on a Cortex-M4F, then cascade a position loop over it
+(`cargo run -p regulate --example dc_motor_position`).
 
 ## Scope and non-goals
 
