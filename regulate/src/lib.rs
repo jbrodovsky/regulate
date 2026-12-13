@@ -6,15 +6,16 @@
 //! a temperature loop are written the same way. The core is `no_std`, allocation-free and
 //! panic-free, so one API runs from a desktop simulation to a flight controller.
 //!
-//! **Status:** placeholder. The crate builds and documents its plan; controllers arrive tier by
-//! tier, as laid out in the README roadmap.
+//! **Status:** 0.1, tier 1 PID. The [`Controller`] trait and [`pid::Pid`] are in place;
+//! further controllers arrive tier by tier, as laid out in the README roadmap. The API may
+//! change between minor versions before 1.0.
 //!
 //! Planned modules, grouped by roadmap tier:
 //!
-//! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling), `compensator`
-//!   (lead-lag, notch; needs the `std` or `libm` feature)
-//! - Tier 2: `linear` (needs `std` or `libm`; state-space models with zero-order-hold discretization, DARE, LQR,
-//!   LQI and pole placement)
+//! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling)
+//! - Tier 2: `linear` (needs `std` or `libm`; state-space models with zero-order-hold
+//!   discretization, DARE, LQR, LQI and pole placement), `compensator` (lead-lag, notch;
+//!   needs the `std` or `libm` feature)
 //! - Tier 3: [`geometric`] (SO(3) and SE(3)), [`nonlinear`] (sliding mode; INDI planned), [`allocation`], and
 //!   [`mpc`] after v1
 //!
