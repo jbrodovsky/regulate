@@ -68,6 +68,11 @@ pub enum ControlError {
         /// The dimension it was given.
         found: usize,
     },
+    /// An iterative solver did not converge.
+    ///
+    /// Raised when a solver (for example the Riccati equation) exceeds its iteration bound,
+    /// diverges, or hits a singular intermediate matrix.
+    NotConverged,
 }
 
 impl core::fmt::Display for ControlError {
@@ -78,6 +83,7 @@ impl core::fmt::Display for ControlError {
             Self::DimensionMismatch { expected, found } => {
                 write!(f, "dimension mismatch: expected {expected}, found {found}")
             }
+            Self::NotConverged => write!(f, "iterative solver did not converge"),
         }
     }
 }
@@ -89,10 +95,11 @@ mod tests {
     use super::ControlError;
     use core::error::Error;
 
-    const ALL: [ControlError; 3] = [
+    const ALL: [ControlError; 4] = [
         ControlError::NonFinite,
         ControlError::InvalidParameter,
         ControlError::DimensionMismatch { expected: 3, found: 4 },
+        ControlError::NotConverged,
     ];
 
     #[test]
@@ -105,6 +112,10 @@ mod tests {
         assert_eq!(
             ControlError::DimensionMismatch { expected: 3, found: 4 }.to_string(),
             "dimension mismatch: expected 3, found 4"
+        );
+        assert_eq!(
+            ControlError::NotConverged.to_string(),
+            "iterative solver did not converge"
         );
     }
 

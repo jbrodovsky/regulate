@@ -13,8 +13,8 @@
 //! `T: Real + RealField`). nalgebra implements `RealField` for floats only with `std` or `libm`,
 //! so this module needs one of those features.
 //!
-//! The planned controllers in this module are discrete LQR and LQI, from the discrete
-//! algebraic Riccati equation, and pole placement:
+//! [`solve_dare`] solves the discrete algebraic Riccati equation that discrete LQR and LQI are
+//! designed from:
 //!
 //! ```math
 //! P = A^\top P A - A^\top P B (R + B^\top P B)^{-1} B^\top P A + Q,
@@ -42,7 +42,7 @@
 //! # Ok::<(), ControlError>(())
 //! ```
 
-use nalgebra::{RealField, SMatrix, SVector};
+use nalgebra::{Cholesky, RealField, SMatrix, SVector};
 
 use crate::{ControlError, Real};
 
@@ -117,6 +117,112 @@ fn taylor<T: Real + RealField, const N: usize>(a: &SMatrix<T, N, N>, step: T) ->
         integral += term * (step / (order + T::ONE));
     }
     (exponential, integral)
+}
+
+/// Iteration bound for the structured doubling algorithm. It converges quadratically, so a
+/// well-posed problem needs far fewer; hitting the bound means the problem is ill-posed.
+const MAX_DOUBLING_STEPS: usize = 64;
+
+/// Returns `Ok(())` if $M$ is symmetric to within a relative tolerance.
+fn check_symmetric<T: Real + RealField, const N: usize>(matrix: &SMatrix<T, N, N>) -> Result<(), ControlError> {
+    let asymmetry = infinity_norm(&(matrix - matrix.transpose()));
+    let tolerance =
+        T::default_epsilon() * (T::ONE + T::ONE) * (T::ONE + T::ONE) * Real::max(T::ONE, infinity_norm(matrix));
+    if asymmetry <= tolerance {
+        Ok(())
+    } else {
+        Err(ControlError::InvalidParameter)
+    }
+}
+
+/// Solves the discrete algebraic Riccati equation for the stabilizing solution $P$.
+///
+/// ```math
+/// P = A^\top P A - A^\top P B (R + B^\top P B)^{-1} B^\top P A + Q
+/// ```
+///
+/// Uses the structured doubling algorithm, which converges quadratically and needs only
+/// $N \times N$ inverses:
+///
+/// ```math
+/// \begin{aligned}
+/// W_k &= I + G_k H_k, \qquad A_0 = A,\ G_0 = B R^{-1} B^\top,\ H_0 = Q \\
+/// A_{k+1} &= A_k W_k^{-1} A_k \\
+/// G_{k+1} &= G_k + A_k W_k^{-1} G_k A_k^\top \\
+/// H_{k+1} &= H_k + A_k^\top H_k W_k^{-1} A_k \to P
+/// \end{aligned}
+/// ```
+///
+/// A solution exists when $(A, B)$ is stabilizable and $(A, Q^{1/2})$ is detectable. $Q$ must
+/// be symmetric positive semidefinite (only symmetry is checked) and $R$ symmetric positive
+/// definite.
+///
+/// # Arguments
+///
+/// * `a` - The discrete state matrix $A$.
+/// * `b` - The discrete input matrix $B$.
+/// * `state_cost` - The state weight $Q$.
+/// * `input_cost` - The input weight $R$.
+///
+/// # Returns
+///
+/// The symmetric solution $P$.
+///
+/// # Errors
+///
+/// - [`ControlError::NonFinite`] if an entry is NaN or $\pm\infty$.
+/// - [`ControlError::InvalidParameter`] if $Q$ is not symmetric or $R$ is not symmetric
+///   positive definite.
+/// - [`ControlError::NotConverged`] if the iteration diverges, hits a singular matrix or its bound,
+///   which happens when no stabilizing solution exists.
+///
+/// # Examples
+///
+/// For $a = b = q = r = 1$ the solution is the golden ratio, $p^2 - p - 1 = 0$:
+///
+/// ```
+/// use nalgebra::Matrix1;
+/// use regulate::linear::solve_dare;
+/// use regulate::ControlError;
+///
+/// let one = Matrix1::new(1.0_f64);
+/// let solution = solve_dare(&one, &one, &one, &one)?;
+/// assert!((solution[0] - (1.0 + 5.0_f64.sqrt()) / 2.0).abs() < 1e-12);
+/// # Ok::<(), ControlError>(())
+/// ```
+pub fn solve_dare<T: Real + RealField, const N: usize, const M: usize>(
+    a: &SMatrix<T, N, N>,
+    b: &SMatrix<T, N, M>,
+    state_cost: &SMatrix<T, N, N>,
+    input_cost: &SMatrix<T, M, M>,
+) -> Result<SMatrix<T, N, N>, ControlError> {
+    check_finite(a)?;
+    check_finite(b)?;
+    check_finite(state_cost)?;
+    check_finite(input_cost)?;
+    check_symmetric(state_cost)?;
+    check_symmetric(input_cost)?;
+    let input_cost_inverse = Cholesky::new(*input_cost)
+        .ok_or(ControlError::InvalidParameter)?
+        .inverse();
+    let mut transition = *a;
+    let mut gramian = b * input_cost_inverse * b.transpose();
+    let mut solution = *state_cost;
+    for _ in 0..MAX_DOUBLING_STEPS {
+        let coupling = (SMatrix::<T, N, N>::identity() + gramian * solution)
+            .try_inverse()
+            .ok_or(ControlError::NotConverged)?;
+        let next_solution = solution + transition.transpose() * solution * coupling * transition;
+        gramian += transition * coupling * gramian * transition.transpose();
+        transition = transition * coupling * transition;
+        check_finite(&next_solution).map_err(|_| ControlError::NotConverged)?;
+        let change = infinity_norm(&(next_solution - solution));
+        solution = next_solution;
+        if change <= T::default_epsilon() * Real::max(T::ONE, infinity_norm(&solution)) {
+            return Ok((solution + solution.transpose()) * T::HALF);
+        }
+    }
+    Err(ControlError::NotConverged)
 }
 
 /// A continuous-time linear model $\dot{x} = A x + B u$, $y = C x + D u$.
@@ -637,6 +743,81 @@ mod tests {
         assert_eq!(
             ContinuousStateSpace::new(one, one, one, Matrix1::new(f64::NAN)),
             Err(ControlError::NonFinite)
+        );
+    }
+
+    /// Returns the DARE residual $\lVert A^\top P A - P - A^\top P B (R + B^\top P B)^{-1} B^\top P A + Q \rVert$.
+    fn dare_residual<const N: usize, const M: usize>(
+        a: &SMatrix<f64, N, N>,
+        b: &SMatrix<f64, N, M>,
+        q: &SMatrix<f64, N, N>,
+        r: &SMatrix<f64, M, M>,
+        p: &SMatrix<f64, N, N>,
+    ) -> f64 {
+        let inner = (r + b.transpose() * p * b).try_inverse().unwrap();
+        let residual = a.transpose() * p * a - p - a.transpose() * p * b * inner * b.transpose() * p * a + q;
+        residual.abs().max()
+    }
+
+    #[test]
+    fn dare_solves_a_double_integrator() {
+        let discrete = ContinuousStateSpace::new(
+            Matrix2::new(0.0, 1.0, 0.0, 0.0),
+            Matrix2x1::new(0.0, 1.0),
+            Matrix1x2::new(1.0, 0.0),
+            Matrix1::new(0.0),
+        )
+        .unwrap()
+        .discretize(0.1)
+        .unwrap();
+        let q = Matrix2::new(10.0, 0.0, 0.0, 1.0);
+        let r = Matrix1::new(0.5);
+        let p = solve_dare(discrete.a(), discrete.b(), &q, &r).unwrap();
+        assert!(dare_residual(discrete.a(), discrete.b(), &q, &r, &p) < 1e-9);
+        assert!((p - p.transpose()).abs().max() <= 0.0);
+        // Stabilizing: closed loop A - B K has spectral radius below 1.
+        let gain = (r + discrete.b().transpose() * p * discrete.b()).try_inverse().unwrap()
+            * discrete.b().transpose()
+            * p
+            * discrete.a();
+        let closed = discrete.a() - discrete.b() * gain;
+        let eigenvalues = closed.complex_eigenvalues();
+        assert!(eigenvalues.iter().all(|eigenvalue| eigenvalue.norm_sqr() < 1.0));
+    }
+
+    #[test]
+    fn dare_handles_unstable_open_loop() {
+        let a = Matrix2::new(1.2, 0.5, 0.0, 0.9);
+        let b = Matrix2::new(1.0, 0.0, 0.3, 1.0);
+        let q = Matrix2::identity();
+        let r = Matrix2::new(2.0, 0.1, 0.1, 1.0);
+        let p = solve_dare(&a, &b, &q, &r).unwrap();
+        assert!(dare_residual(&a, &b, &q, &r, &p) < 1e-9);
+    }
+
+    #[test]
+    fn dare_rejects_bad_weights_and_unstabilizable_plants() {
+        let one = Matrix1::new(1.0);
+        assert_eq!(
+            solve_dare(&one, &one, &one, &Matrix1::new(-1.0)),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(
+            solve_dare(&one, &one, &Matrix1::new(f64::NAN), &one),
+            Err(ControlError::NonFinite)
+        );
+        let asymmetric = Matrix2::new(1.0, 2.0, 0.0, 1.0);
+        let b = Matrix2x1::new(0.0, 1.0);
+        assert_eq!(
+            solve_dare(&Matrix2::identity(), &b, &asymmetric, &one),
+            Err(ControlError::InvalidParameter)
+        );
+        // An unstable mode that B cannot reach: no stabilizing solution.
+        let a = Matrix2::new(2.0, 0.0, 0.0, 0.5);
+        let unreachable = Matrix2x1::new(0.0, 1.0);
+        assert_eq!(
+            solve_dare(&a, &unreachable, &Matrix2::identity(), &one),
+            Err(ControlError::NotConverged)
         );
     }
 
