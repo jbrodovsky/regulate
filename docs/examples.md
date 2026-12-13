@@ -1,0 +1,132 @@
+# Examples
+
+Two worked examples close a PID loop around the same plant: a small DC motor, fed from a 12 V
+supply, whose speed a PI controller drives to a setpoint at 1 kHz. The desktop example runs in
+`f64` and checks the loop against its design; the firmware runs the same loop in `f32` on a
+Cortex-M4F with no allocator. CI runs both and fails if a result leaves its bounds.
+
+## The plant and the design
+
+The motor is [`plants::DcMotor`](https://docs.rs/regulate/latest/regulate/plants/struct.DcMotor.html),
+with state $x = [\omega, i]$:
+
+$$
+J \dot{\omega} = K_t i - b \omega, \qquad L \dot{i} = V - R i - K_t \omega
+$$
+
+and a hobby motor's parameters: $J = 2 \times 10^{-5}$ kg·m², $b = 10^{-5}$ N·m·s,
+$K_t = 0.02$ N·m/A, $R = 2$ Ω and $L = 1$ mH. Its electrical time constant $L / R = 0.5$ ms is
+shorter than the 1 ms control period, so between controller updates the motor is integrated with
+`rk4_step` in ten sub-steps, the voltage held across them.
+
+Neglecting $L$, the motor is a first-order lag from voltage to speed with DC gain $K$ and
+mechanical time constant $\tau_m = J R / (R b + K_t^2) \approx 95$ ms. Placing the PI zero on
+that pole leaves a first-order closed loop with time constant $\tau_{cl}$:
+
+$$
+k_p = \frac{\tau_m}{K \tau_{cl}}, \qquad k_i = \frac{k_p}{\tau_m}
+$$
+
+With $\tau_{cl} = 20$ ms this gives $k_p = 0.1$ V/(rad/s) and $k_i = 1.05$ V/rad, and a step
+response that should rise from 10% to 90% in $\tau_{cl} \ln 9 = 43.9$ ms and enter the 2% band
+at $\tau_{cl} \ln 50 = 78.2$ ms.
+
+## Desktop: metrics, anti-windup and bumpless transfer
+
+```sh
+cargo run -p regulate --example dc_motor_speed
+```
+
+Each control period the controller reads the speed, the drive clamps its command to the supply,
+and the motor integrates over the period:
+
+```rust
+--8<-- "regulate/examples/dc_motor_speed.rs:simulate"
+```
+
+The example runs four scenarios:
+
+1. **A 50 rad/s step**, whose first command $k_p r = 5$ V is inside the supply, so the loop
+   stays linear and should match the design.
+2. **A 300 rad/s step with the supply limit inside the controller.** The first command would be
+   30 V, so the supply saturates for about 35 ms. Saturation is part of the control law, so the
+   default clamping anti-windup stops integrating while it lasts.
+3. **The same step with the limit as a wrapper**: the controller believes it can command 1 kV
+   and the drive clamps afterwards, so the integrator winds up.
+4. **A switch from manual to automatic**, with and without `Pid::track`.
+
+The only difference between scenarios 2 and 3 is where the limit lives:
+
+```rust
+--8<-- "regulate/examples/dc_motor_speed.rs:controllers"
+```
+
+| Scenario                          | Rise time | Overshoot | Settling time | Steady-state error |
+|-----------------------------------|----------:|----------:|--------------:|-------------------:|
+| Design (first-order lag)          |   43.9 ms |      0 %  |       78.2 ms |                    |
+| 50 rad/s, unsaturated             |   41.4 ms |      0 %  |       76.0 ms |      0.000 rad/s   |
+| 300 rad/s, limit in controller    |   88.5 ms |      0 %  |      238.0 ms |      0.002 rad/s   |
+| 300 rad/s, limit as wrapper       |   55.5 ms |    8.4 %  |      269.0 ms |     -0.003 rad/s   |
+
+The unsaturated step lands within 6% of the design; the gap is the armature inductance the design
+neglects. With the limit in the controller the large step does not overshoot. As a wrapper, the
+integrator holds about 4 V too much by the time the speed reaches the setpoint, and the speed
+overshoots by 8% and takes longer to settle. Both reach the setpoint: the windup costs transient
+response, not accuracy.
+
+The slow tail after saturation in scenario 2 comes from the design, not from anti-windup: the PI
+zero cancels the mechanical pole for setpoint changes, but an integrator that starts short of its
+final value decays at that pole's 95 ms time constant.
+
+For the transfer, an operator holds the motor at 3 V for half a second, then hands it to the
+controller with a 150 rad/s setpoint. `Pid::track` back-solves the integrator every manual step
+so that the law would have produced the applied voltage:
+
+```rust
+--8<-- "regulate/examples/dc_motor_speed.rs:transfer"
+```
+
+The first automatic command is 3.007 V with tracking. Without it, a fresh integrator gives
+$k_p e \approx 0.8$ V, and the command drops by 2.2 V the moment the loop closes.
+
+## Firmware: the same loop on a Cortex-M4F
+
+`regulate-firmware` is scenario 2 as firmware: `no_std`, `no_main`, no allocator, `f32`
+throughout. The microcontroller simulates the motor itself; on hardware the speed would come
+from an encoder and the command would set a PWM duty cycle, and those two lines are all that
+change. The step-response metrics are computed on the target from a fixed buffer.
+
+```rust
+--8<-- "regulate-firmware/src/main.rs:loop"
+```
+
+On `thumbv7em-none-eabihf` the binary uses cortex-m-rt and reports over semihosting. It also
+times `Controller::update` with SysTick, which under QEMU's `-icount` counts instructions:
+
+```rust
+--8<-- "regulate-firmware/src/main.rs:target"
+```
+
+Build it, and see its footprint, with:
+
+```sh
+cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
+size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware
+```
+
+The `firmware` profile optimizes for size with fat LTO. The binary takes about 29 KB of flash,
+most of it `core::fmt` float formatting for the report, and 4 bytes of static RAM. The controller
+itself, `Pid<f32>`, is 64 bytes.
+
+Run it on an emulated Arm MPS2 AN386 (a Cortex-M4 with an FPU), then compare its output with the
+same loop on the host:
+
+```sh
+qemu-system-arm -machine mps2-an386 -nographic \
+  -semihosting-config enable=on,target=native -icount shift=0 \
+  -kernel target/thumbv7em-none-eabihf/firmware/regulate-firmware > target/firmware-qemu.txt
+cargo run --release -p regulate-firmware -- --compare target/firmware-qemu.txt
+```
+
+`just qemu` does all of this. The CI job `qemu` runs it on every pull request and prints the
+instructions per update.
