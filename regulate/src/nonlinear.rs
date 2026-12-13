@@ -1,9 +1,9 @@
-//! Nonlinear and robust control (tier 3): sliding mode control, with INDI planned.
+//! Nonlinear and robust control (tier 3): sliding mode control and INDI.
 //!
 //! Sliding mode control drives a sliding surface $s(x) = 0$ in finite time with a boundary layer
 //! to limit chattering. Incremental nonlinear dynamic inversion (INDI) commands an increment
 //! $\Delta u = G^{-1}(\nu - \dot{x}_0)$ from measured acceleration, which makes it robust to
-//! model error.
+//! model error. INDI needs the `std` or `libm` feature.
 //!
 //! # Examples
 //!
@@ -313,6 +313,243 @@ impl<T: Real> Controller for SlidingMode<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     fn reset(&mut self) {}
+}
+
+#[cfg(any(feature = "std", feature = "libm"))]
+pub use indi::{Indi, IndiMeasurement};
+
+/// INDI needs matrix inversion, so nalgebra's `RealField` (available with `std` or `libm`).
+#[cfg(any(feature = "std", feature = "libm"))]
+mod indi {
+    use nalgebra::{RealField, SMatrix, SVector};
+
+    use crate::linear::check_finite;
+    use crate::{ControlError, Controller, OutputLimits, Real};
+
+    /// What an [`Indi`] controller measures each step: plain data.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector1;
+    /// use regulate::nonlinear::IndiMeasurement;
+    ///
+    /// let measured = IndiMeasurement { acceleration: Vector1::new(0.2_f64), actuator: Vector1::new(0.4) };
+    /// assert_eq!(measured.actuator[0], 0.4);
+    /// ```
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct IndiMeasurement<T: Real + RealField, const N: usize> {
+        /// The measured (usually filtered) acceleration $\dot{x}_0$, in SI units of the controlled axes.
+        pub acceleration: SVector<T, N>,
+        /// The measured actuator positions $u_0$, filtered with the same delay as `acceleration`.
+        pub actuator: SVector<T, N>,
+    }
+
+    /// Incremental nonlinear dynamic inversion for $\dot{x} = f(x) + G u$ with $N$ axes and $N$
+    /// actuators.
+    ///
+    /// Commands an increment on the measured actuator position from the measured acceleration,
+    /// so $f(x)$ never has to be modeled:
+    ///
+    /// ```math
+    /// u = \operatorname{sat}\left(u_0 + G^{-1} (\nu - \dot{x}_0)\right)
+    /// ```
+    ///
+    /// where $\nu$ is the desired acceleration (the setpoint), usually from an outer linear loop.
+    /// $\dot{x}_0$ and $u_0$ must be filtered alike, or the increment is biased. Stateless. For
+    /// more actuators than axes, invert with the [`allocation`](crate::allocation) module instead.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::{Matrix1, Vector1};
+    /// use regulate::nonlinear::{Indi, IndiMeasurement};
+    /// use regulate::{ControlError, Controller, OutputLimits};
+    ///
+    /// let mut controller = Indi::new(Matrix1::new(2.0), [OutputLimits::symmetric(1.0)?])?;
+    /// let measured = IndiMeasurement { acceleration: Vector1::new(0.2), actuator: Vector1::new(0.1) };
+    /// // u = 0.1 + (1.0 - 0.2) / 2.
+    /// let command = controller.update(&Vector1::new(1.0), &measured, 0.002)?;
+    /// assert!((command[0] - 0.5_f64).abs() < 1e-12);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct Indi<T: Real + RealField, const N: usize> {
+        inverse_effectiveness: SMatrix<T, N, N>,
+        limits: [OutputLimits<T>; N],
+    }
+
+    impl<T: Real + RealField, const N: usize> Indi<T, N> {
+        /// Creates an INDI controller from the control effectiveness $G$.
+        ///
+        /// # Arguments
+        ///
+        /// * `effectiveness` - The control effectiveness $G = \partial \dot{x} / \partial u$.
+        /// * `limits` - The limits of each actuator.
+        ///
+        /// # Returns
+        ///
+        /// The controller.
+        ///
+        /// # Errors
+        ///
+        /// [`ControlError::NonFinite`] if an entry of $G$ is NaN or $\pm\infty$, and
+        /// [`ControlError::InvalidParameter`] if $G$ is singular.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use nalgebra::Matrix2;
+        /// use regulate::nonlinear::Indi;
+        /// use regulate::{ControlError, OutputLimits};
+        ///
+        /// let limits = [OutputLimits::symmetric(1.0)?; 2];
+        /// let singular = Matrix2::new(1.0, 2.0, 2.0, 4.0);
+        /// assert_eq!(Indi::new(singular, limits), Err(ControlError::InvalidParameter));
+        /// # Ok::<(), ControlError>(())
+        /// ```
+        pub fn new(effectiveness: SMatrix<T, N, N>, limits: [OutputLimits<T>; N]) -> Result<Self, ControlError> {
+            check_finite(&effectiveness)?;
+            let inverse_effectiveness = effectiveness.try_inverse().ok_or(ControlError::InvalidParameter)?;
+            check_finite(&inverse_effectiveness).map_err(|_| ControlError::InvalidParameter)?;
+            Ok(Self {
+                inverse_effectiveness,
+                limits,
+            })
+        }
+
+        /// Returns $G^{-1}$.
+        ///
+        /// # Returns
+        ///
+        /// The inverse control effectiveness.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// # use nalgebra::Matrix1;
+        /// # use regulate::nonlinear::Indi;
+        /// # use regulate::{ControlError, OutputLimits};
+        /// let controller = Indi::new(Matrix1::new(4.0), [OutputLimits::symmetric(1.0)?])?;
+        /// assert_eq!(controller.inverse_effectiveness(), &Matrix1::new(0.25));
+        /// # Ok::<(), ControlError>(())
+        /// ```
+        pub const fn inverse_effectiveness(&self) -> &SMatrix<T, N, N> {
+            &self.inverse_effectiveness
+        }
+    }
+
+    impl<T: Real + RealField, const N: usize> Controller for Indi<T, N> {
+        type Scalar = T;
+        type Setpoint = SVector<T, N>;
+        type Measurement = IndiMeasurement<T, N>;
+        type Output = SVector<T, N>;
+
+        /// Computes $u = \operatorname{sat}(u_0 + G^{-1} (\nu - \dot{x}_0))$.
+        ///
+        /// # Arguments
+        ///
+        /// * `setpoint` - The desired acceleration $\nu$.
+        /// * `measurement` - The measured acceleration $\dot{x}_0$ and actuator positions $u_0$.
+        /// * `time_step` - The sample period, in seconds; only checked.
+        ///
+        /// # Returns
+        ///
+        /// The saturated actuator command $u$.
+        ///
+        /// # Errors
+        ///
+        /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$, and
+        /// [`ControlError::InvalidParameter`] if `time_step` is not positive.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// # use nalgebra::{Matrix1, Vector1};
+        /// # use regulate::nonlinear::{Indi, IndiMeasurement};
+        /// # use regulate::{ControlError, Controller, OutputLimits};
+        /// let mut controller = Indi::new(Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
+        /// let measured = IndiMeasurement { acceleration: Vector1::new(0.0), actuator: Vector1::new(0.9) };
+        /// assert_eq!(controller.update(&Vector1::new(5.0), &measured, 0.002)?, Vector1::new(1.0));
+        /// # Ok::<(), ControlError>(())
+        /// ```
+        fn update(
+            &mut self,
+            setpoint: &SVector<T, N>,
+            measurement: &IndiMeasurement<T, N>,
+            time_step: T,
+        ) -> Result<SVector<T, N>, ControlError> {
+            if !time_step.is_finite() {
+                return Err(ControlError::NonFinite);
+            }
+            if time_step <= T::ZERO {
+                return Err(ControlError::InvalidParameter);
+            }
+            check_finite(setpoint)?;
+            check_finite(&measurement.acceleration)?;
+            check_finite(&measurement.actuator)?;
+            let mut command = measurement.actuator + self.inverse_effectiveness * (setpoint - measurement.acceleration);
+            check_finite(&command)?;
+            for (channel, channel_limits) in command.iter_mut().zip(self.limits.iter()) {
+                *channel = channel_limits.clamp(*channel);
+            }
+            Ok(command)
+        }
+
+        /// Does nothing: INDI keeps no state between steps.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// # use nalgebra::Matrix1;
+        /// # use regulate::nonlinear::Indi;
+        /// # use regulate::{ControlError, Controller, OutputLimits};
+        /// let mut controller = Indi::new(Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
+        /// controller.reset();
+        /// # Ok::<(), ControlError>(())
+        /// ```
+        fn reset(&mut self) {}
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use nalgebra::{Matrix2, Vector2};
+
+        #[test]
+        fn indi_inverts_a_coupled_effectiveness_and_rejects_bad_inputs() {
+            let limits = [OutputLimits::symmetric(10.0).unwrap(); 2];
+            let effectiveness = Matrix2::new(2.0, 1.0, 0.0, 1.0);
+            let mut controller = Indi::new(effectiveness, limits).unwrap();
+            let measured = IndiMeasurement {
+                acceleration: Vector2::new(0.5, -0.5),
+                actuator: Vector2::new(1.0, 1.0),
+            };
+            let desired = Vector2::new(1.5, 0.5);
+            let command = controller.update(&desired, &measured, 0.01).unwrap();
+            // The increment reproduces the acceleration error: G (u - u0) = nu - x0'.
+            let increment = effectiveness * (command - measured.actuator);
+            assert!((increment - (desired - measured.acceleration)).abs().max() < 1e-12);
+            assert_eq!(
+                controller.update(&desired, &measured, 0.0),
+                Err(ControlError::InvalidParameter)
+            );
+            assert_eq!(
+                controller.update(&desired, &measured, f64::NAN),
+                Err(ControlError::NonFinite)
+            );
+            let bad = IndiMeasurement {
+                acceleration: Vector2::new(f64::NAN, 0.0),
+                actuator: Vector2::zeros(),
+            };
+            assert_eq!(controller.update(&desired, &bad, 0.01), Err(ControlError::NonFinite));
+            assert_eq!(
+                Indi::new(Matrix2::new(f64::INFINITY, 0.0, 0.0, 1.0), limits),
+                Err(ControlError::NonFinite)
+            );
+            controller.reset();
+        }
+    }
 }
 
 #[cfg(test)]
