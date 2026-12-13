@@ -13,9 +13,9 @@ rust-version.workspace = true
 
 [features]
 default = ["std"]
-# `std` implies `alloc`; `alloc` will enable dynamically sized (`Dyn`) plants and controllers.
-# Both are empty until the first controller lands; they exist now so downstream feature
-# selections never break.
+# `std` implies `alloc`. With `std`, `Real::sqrt`, `exp` and `tan` use the standard library.
+# `alloc` will enable dynamically sized (`Dyn`) plants and controllers in tier 2; it is empty
+# until then, and exists now so downstream feature selections never break.
 std = ["alloc"]
 alloc = []
 # Transcendental float math (`Real::sqrt`, `exp`, `tan`) on `no_std` targets. With `std` the
