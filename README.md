@@ -2,10 +2,11 @@
 
 Feedback control in Rust, written the way the math is written.
 
-> **Status:** 0.1, tier 1 PID. The `Controller` trait and a PID controller (anti-windup,
-> derivative filter, output and rate limits, bumpless transfer) are in place, with canonical
-> plants and step-response metrics for checking a loop. The crate builds for desktop and
-> bare-metal targets. The API may change between minor versions before 1.0; see the
+> **Status:** 0.2, tier 1 complete. The `Controller` trait, a PID controller (anti-windup,
+> derivative filter, output and rate limits, bumpless transfer), cascaded loops with saturation
+> feedback, feedforward, gain scheduling, and lead-lag and notch compensators are in place, with
+> canonical plants and step-response metrics for checking a loop. The crate builds for desktop
+> and bare-metal targets. The API may change between minor versions before 1.0; see the
 > [roadmap](#roadmap) for what comes next.
 
 ## Thesis
@@ -20,8 +21,8 @@ It is the control half of an open GNC stack, and the companion to [`estimate`](h
 
 ```toml
 [dependencies]
-regulate = "0.1"
-# On a microcontroller: regulate = { version = "0.1", default-features = false }
+regulate = "0.2"
+# On a microcontroller: regulate = { version = "0.2", default-features = false }
 ```
 
 ```rust
@@ -44,7 +45,8 @@ fn main() -> Result<(), ControlError> {
 
 The [examples](https://jbrodovsky.github.io/regulate/examples/) close the same loop around a
 full DC motor model, on the desktop (`cargo run -p regulate --example dc_motor_speed`) and as
-`no_std` firmware on a Cortex-M4F.
+`no_std` firmware on a Cortex-M4F, then cascade a position loop over it
+(`cargo run -p regulate --example dc_motor_position`).
 
 ## Scope and non-goals
 

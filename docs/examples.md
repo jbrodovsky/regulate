@@ -1,9 +1,10 @@
 # Examples
 
-Two worked examples close a PID loop around the same plant: a small DC motor, fed from a 12 V
-supply, whose speed a PI controller drives to a setpoint at 1 kHz. The desktop example runs in
-`f64` and checks the loop against its design; the firmware runs the same loop in `f32` on a
-Cortex-M4F with no allocator. CI runs both and fails if a result leaves its bounds.
+Three worked examples close PID loops around the same plant: a small DC motor, fed from a 12 V
+supply, at 1 kHz. In the first, a PI controller drives its speed to a setpoint; the desktop
+example runs in `f64` and checks the loop against its design, and the firmware runs the same loop
+in `f32` on a Cortex-M4F with no allocator. The third cascades a position loop over that speed
+loop. CI runs all of them and fails if a result leaves its bounds.
 
 ## The plant and the design
 
@@ -130,3 +131,54 @@ cargo run --release -p regulate-firmware -- --compare target/firmware-qemu.txt
 
 `just qemu` does all of this. The CI job `qemu` runs it on every pull request and prints the
 instructions per update.
+
+## Cascade: a position servo
+
+```sh
+cargo run -p regulate --example dc_motor_position
+```
+
+A position loop drives the speed loop above, which drives the motor voltage. The plant is the
+same motor with its shaft angle $\theta$ added as a third state, and a brake. The example defines
+it in a few lines on top of `DcMotor`, which shows how to bring your own plant to `rk4_step`:
+
+```rust
+--8<-- "regulate/examples/dc_motor_position.rs:servo"
+```
+
+The position loop is a PI, so it follows a constant-speed move without lag, with
+$k_p = 15$ /s and $k_i = 30$ /s². Its command, the speed setpoint, is limited to the motor's
+rated 1000 rad/s, more than the motor reaches on 12 V. A
+[`loops::Cascade`](https://docs.rs/regulate/latest/regulate/loops/struct.Cascade.html) connects
+the two loops and implements `Controller`, with the pair (angle, speed) as its measurement:
+
+```rust
+--8<-- "regulate/examples/dc_motor_position.rs:cascade"
+```
+
+The example commands a 10 rad step half a second before the brake releases, as if the drive were
+enabled too early. The position loop asks for $k_p e = 150$ rad/s, so the speed loop's first
+command is already 15 V: it saturates at 12 V from the first update, and its own anti-windup holds
+its integrator. Against the brake the position error stays at 10 rad. The cascade passes the
+speed loop's saturation to the position loop, which holds its integrator in that direction, so
+nothing winds up. The same loops called by hand, without that one call, show what happens
+otherwise:
+
+```rust
+--8<-- "regulate/examples/dc_motor_position.rs:by_hand"
+```
+
+| Scenario, from the brake release | Rise time | Overshoot | Settling time | Steady-state error |
+|----------------------------------|----------:|----------:|--------------:|-------------------:|
+| Brake released, reference        |   93.4 ms |   10.0 %  |     1013.0 ms |     -0.0002 rad    |
+| Released late, cascade           |   93.6 ms |   10.0 %  |     1019.0 ms |     -0.0002 rad    |
+| Released late, by hand           |   46.4 ms |   91.6 %  |     1910.0 ms |     -0.0015 rad    |
+
+With the cascade, the late release moves as an unobstructed step does, to within 6 ms of settling
+time. By hand, the position integrator gains $k_i e \Delta t$ every period for half a second,
+adding 150 rad/s to the speed setpoint. On release the shaft nearly doubles its 10 rad move before
+coming back.
+
+The reference's 10% overshoot comes from the position PI's zero, not from saturation. Only the
+outer integrator needs the cascade's help: the speed loop's own anti-windup sees its own limit,
+because the limit lives inside it.
