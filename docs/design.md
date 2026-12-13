@@ -43,6 +43,13 @@ the two crates are meant to feel like one stack.
    `sqrt`, `exp` and `tan` need `std` or `libm` (the `libm` crate, internal only). Tier 2 code
    bounds `T: Real + nalgebra::RealField`. Name the generic scalar `T` so clippy's
    `arithmetic_side_effects` allow-list applies.
+10. **Gain schedules** (#14, James 2026-12-12): `loops::Schedule<T, V, N>` is a fixed-size
+    table of strictly increasing breakpoints and their values, interpolated linearly and held
+    at the ends, with no allocation. It interpolates any value that implements the public
+    `loops::Interpolate<T>` trait, which ships for scalars and `pid::Gains`, so users can
+    schedule their own parameter structs. A schedule sits outside the controller and is applied
+    by a plain call each step, `pid.set_gains(schedule.evaluate(airspeed)?)`. Changing gains
+    is bumpless in the integral term because the integrator stores $k_i \int e$, not $\int e$.
 
 ## Open
 
