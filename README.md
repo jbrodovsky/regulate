@@ -2,11 +2,12 @@
 
 Feedback control in Rust, written the way the math is written.
 
-> **Status:** 0.2, tier 1 complete. The `Controller` trait, a PID controller (anti-windup,
+> **Status:** 0.3, tiers 1 and 2. The `Controller` trait, a PID controller (anti-windup,
 > derivative filter, output and rate limits, bumpless transfer), cascaded loops with saturation
-> feedback, feedforward, gain scheduling, and lead-lag and notch compensators are in place, with
-> canonical plants and step-response metrics for checking a loop. The crate builds for desktop
-> and bare-metal targets. The API may change between minor versions before 1.0; see the
+> feedback, feedforward, gain scheduling, and lead-lag and notch compensators are in place, and
+> so are discrete state-space models, the discrete Riccati equation, LQR and LQI state feedback,
+> and pole placement. Canonical plants and step-response metrics check a loop. The crate builds
+> for desktop and bare-metal targets. The API may change between minor versions before 1.0; see the
 > [roadmap](#roadmap) for what comes next.
 
 ## Thesis
@@ -21,8 +22,8 @@ It is the control half of an open GNC stack, and the companion to [`estimate`](h
 
 ```toml
 [dependencies]
-regulate = "0.2"
-# On a microcontroller: regulate = { version = "0.2", default-features = false }
+regulate = "0.3"
+# On a microcontroller: regulate = { version = "0.3", default-features = false }
 ```
 
 ```rust

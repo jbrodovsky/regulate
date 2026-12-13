@@ -8,6 +8,12 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
+Tier 2 model-based design: discrete state-space models with exact zero-order-hold
+discretization, the discrete algebraic Riccati equation, LQR and LQI state feedback with
+saturation, and pole placement, on statically sized nalgebra matrices.
+
 ### Added
 
 - `linear::ackermann_gain`: single-input pole placement by Ackermann's formula.
@@ -17,6 +23,12 @@ minor version bump (0.x) may contain breaking changes.
   algorithm, and `ControlError::NotConverged` for solvers that fail to converge.
 - nalgebra 0.35 (static sizes), re-exported as `regulate::nalgebra`, and `linear`:
   `ContinuousStateSpace`, `DiscreteStateSpace`, and exact zero-order-hold discretization.
+
+### Changed
+
+- nalgebra is now a dependency of every build, since matrices appear in the tier 2 API.
+- The `linear` module, a placeholder until now, needs the `std` or `libm` feature, because
+  nalgebra implements `RealField` for floats only with one of them.
 
 ## [0.2.0] - 2026-12-12
 
@@ -91,6 +103,7 @@ loop, and examples on the desktop and a Cortex-M4F.
 
 A placeholder release that reserved the crate name on crates.io.
 
-[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jbrodovsky/regulate/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jbrodovsky/regulate/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jbrodovsky/regulate/releases/tag/v0.1.0

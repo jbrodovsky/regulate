@@ -7,11 +7,12 @@ Controllers only ever see the plant through its model and its measurements. Buil
 and every command is bounded and finite. One `no_std`, panic-free API runs from a desktop
 simulation to a flight controller.
 
-!!! warning "Status: 0.2, tier 1 complete"
+!!! warning "Status: 0.3, tiers 1 and 2"
     The `Controller` trait, a PID controller (anti-windup, derivative filter, output and rate
     limits, bumpless transfer), cascaded loops with saturation feedback, feedforward, gain
-    scheduling, and lead-lag and notch compensators are in place, with canonical plants and
-    step-response metrics for checking a loop. The API is not stable before 1.0. The
+    scheduling, and lead-lag and notch compensators are in place, and so are discrete
+    state-space models, the discrete Riccati equation, LQR and LQI state feedback, and pole
+    placement. Canonical plants and step-response metrics check a loop. The API is not stable before 1.0. The
     [tier 1 guide](guide/tier1.md) walks through each block, and the [examples](examples.md)
     close the loop on the desktop and on a Cortex-M4F.
 
