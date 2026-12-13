@@ -12,6 +12,15 @@ minor version bump (0.x) may contain breaking changes.
 
 - `nonlinear::SlidingMode`: sliding mode control with a boundary layer on $s = \dot e + \lambda e$,
   with optional equivalent control (`update_with_equivalent`), and the `nonlinear::PhaseState` data type.
+
+## [0.3.0] - 2026-12-12
+
+Tier 2 model-based design: discrete state-space models with exact zero-order-hold
+discretization, the discrete algebraic Riccati equation, LQR and LQI state feedback with
+saturation, and pole placement, on statically sized nalgebra matrices.
+
+### Added
+
 - `linear::ackermann_gain`: single-input pole placement by Ackermann's formula.
 - Discrete LQR and LQI: `linear::lqr_gain`, `linear::StateFeedback` (saturated $u = -K(x - x_r)$)
   and `linear::Lqi` (output-error integrator held while any input saturates).
@@ -19,6 +28,28 @@ minor version bump (0.x) may contain breaking changes.
   algorithm, and `ControlError::NotConverged` for solvers that fail to converge.
 - nalgebra 0.35 (static sizes), re-exported as `regulate::nalgebra`, and `linear`:
   `ContinuousStateSpace`, `DiscreteStateSpace`, and exact zero-order-hold discretization.
+
+### Changed
+
+- nalgebra is now a dependency of every build, since matrices appear in the tier 2 API.
+- The `linear` module, a placeholder until now, needs the `std` or `libm` feature, because
+  nalgebra implements `RealField` for floats only with one of them.
+
+## [0.2.0] - 2026-12-12
+
+Tier 1 complete: cascaded loops with saturation feedback, feedforward, gain scheduling, and
+lead-lag and notch compensators, with a user-guide chapter that walks through each block.
+
+### Added
+
+- Cascaded loops: `loops::Cascade` connects an outer controller's command to an inner
+  controller's setpoint and implements `Controller`, so cascades nest. The inner loop reports
+  its saturation (`limits::Saturation` through the `limits::Saturating` trait) and the outer
+  loop holds its integrator in that direction (`loops::Inhibit`), so it does not wind up while
+  the inner loop is saturated. `Pid` implements both traits.
+- The `dc_motor_position` example: a position PI cascaded over the speed PI, with a brake that
+  releases late. With the cascade's saturation feedback the late release moves like an
+  unobstructed step; with the loops called by hand it overshoots by 92%.
 - Feedforward: `loops::Feedforward` ($u_{ff} = k_r r + k_v \dot r$) and
   `Pid::update_with_feedforward`, which adds it before saturation so limits and anti-windup see
   the total. `Pid::track_with_feedforward` keeps the manual-to-automatic switch bumpless with
@@ -28,6 +59,8 @@ minor version bump (0.x) may contain breaking changes.
 - `compensator::LeadLag` and `compensator::Notch`: Tustin-discretized with prewarping,
   coefficients recomputed only when the time step changes. Need the `std` or `libm` feature.
 - `Real::PI`.
+- The tier 1 user-guide chapter: PID, feedforward, gain scheduling, cascades and compensators,
+  with their equations and the contract every block follows.
 
 ## [0.1.0] - 2026-12-12
 
@@ -75,5 +108,7 @@ loop, and examples on the desktop and a Cortex-M4F.
 
 A placeholder release that reserved the crate name on crates.io.
 
-[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/jbrodovsky/regulate/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/jbrodovsky/regulate/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/jbrodovsky/regulate/releases/tag/v0.1.0

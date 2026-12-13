@@ -26,6 +26,13 @@
 //! the fly does not bump the output, and [`Pid::track`] back-solves it while another source
 //! drives the actuator, so switching back to automatic is bumpless.
 //!
+//! In a [`Cascade`](crate::loops::Cascade), a [`Pid`] works as either loop. As the inner loop it
+//! reports which limit held its command, through [`Saturating`]. As the outer loop,
+//! [`Inhibit::inhibit`] holds its integrator for one update in the direction the inner loop
+//! cannot follow: $I_k = I_{k-1}$ whenever $k_i e_k \Delta t_k > 0$ while the inner loop is held at
+//! its upper limit, or $k_i e_k \Delta t_k < 0$ while it is held at its lower limit. The
+//! anti-windup scheme then acts on the controller's own saturation as before.
+//!
 //! # Examples
 //!
 //! ```
@@ -41,7 +48,8 @@
 //! # Ok::<(), ControlError>(())
 //! ```
 
-use crate::loops::Interpolate;
+use crate::limits::{Saturating, Saturation};
+use crate::loops::{Inhibit, Interpolate};
 use crate::{ControlError, Controller, OutputLimits, Real};
 
 /// The PID gains $k_p$, $k_i$, $k_d$ in parallel form.
@@ -457,6 +465,10 @@ struct State<T: Real> {
     previous_measurement: Option<T>,
     /// The previous command $u_{k-1}$, `None` before the first update.
     previous_output: Option<T>,
+    /// Which limit, if any, held $u_{k-1}$.
+    saturation: Saturation,
+    /// The direction the next update must not integrate in, from [`Inhibit::inhibit`].
+    inhibited: Saturation,
 }
 
 /// The parts of one step of the law, before anti-windup.
@@ -805,7 +817,8 @@ impl<T: Real> Pid<T> {
         let output = self.limits.clamp(applied_output);
         let integral = output - terms.non_integral;
         check_finite(&[integral, terms.filtered_derivative])?;
-        self.commit(integral, &terms, measurement, output);
+        let saturation = Saturation::from_commands(applied_output, output);
+        self.commit(integral, &terms, measurement, output, saturation);
         Ok(())
     }
 
@@ -863,7 +876,8 @@ impl<T: Real> Pid<T> {
         let (integral, output) = self.integrate(&terms, time_step);
         let unsaturated = terms.non_integral + integral;
         check_finite(&[unsaturated, integral, output, terms.filtered_derivative])?;
-        self.commit(integral, &terms, measurement, output);
+        let saturation = Saturation::from_commands(unsaturated, output);
+        self.commit(integral, &terms, measurement, output, saturation);
         Ok(output)
     }
 
@@ -899,9 +913,19 @@ impl<T: Real> Pid<T> {
         self.limits.clamp(rate_limited)
     }
 
-    /// Returns the integrator $I_k$ and command $u_k$ after anti-windup.
+    /// Returns the integrator $I_k$ and command $u_k$ after any inhibition and anti-windup.
     fn integrate(&self, terms: &Terms<T>, time_step: T) -> (T, T) {
-        let integral = self.state.integral + self.gains.integral * terms.error * time_step;
+        let increment = self.gains.integral * terms.error * time_step;
+        let inhibited = match self.state.inhibited {
+            Saturation::Upper => increment > T::ZERO,
+            Saturation::Lower => increment < T::ZERO,
+            Saturation::Unsaturated => false,
+        };
+        let integral = if inhibited {
+            self.state.integral
+        } else {
+            self.state.integral + increment
+        };
         let unsaturated = terms.non_integral + integral;
         let output = self.saturate(unsaturated, time_step);
         match self.anti_windup {
@@ -923,13 +947,15 @@ impl<T: Real> Pid<T> {
         }
     }
 
-    /// Writes the new state. Call only after every check has passed.
-    const fn commit(&mut self, integral: T, terms: &Terms<T>, measurement: T, output: T) {
+    /// Writes the new state and lifts any inhibition. Call only after every check has passed.
+    const fn commit(&mut self, integral: T, terms: &Terms<T>, measurement: T, output: T, saturation: Saturation) {
         self.state = State {
             integral,
             filtered_derivative: terms.filtered_derivative,
             previous_measurement: Some(measurement),
             previous_output: Some(output),
+            saturation,
+            inhibited: Saturation::Unsaturated,
         };
     }
 }
@@ -964,6 +990,18 @@ impl<T: Real> Controller for Pid<T> {
 
     fn reset(&mut self) {
         self.state = State::default();
+    }
+}
+
+impl<T: Real> Saturating for Pid<T> {
+    fn saturation(&self) -> Saturation {
+        self.state.saturation
+    }
+}
+
+impl<T: Real> Inhibit for Pid<T> {
+    fn inhibit(&mut self, direction: Saturation) {
+        self.state.inhibited = direction;
     }
 }
 
@@ -1295,5 +1333,80 @@ mod tests {
         let scheme = AntiWindup::BackCalculation { tracking_time: 0.0 };
         let built = Pid::builder(gains, limits()).anti_windup(scheme).build();
         assert_eq!(built, Err(ControlError::InvalidParameter));
+    }
+    #[test]
+    fn reports_saturation_from_limits_rate_limit_and_track() {
+        let mut controller = saturating(AntiWindup::Clamping);
+        assert_eq!(controller.saturation(), Saturation::Unsaturated);
+        controller.update(&5.0, &0.0, 0.1).unwrap();
+        assert_eq!(controller.saturation(), Saturation::Upper);
+        controller.update(&-5.0, &0.0, 0.1).unwrap();
+        assert_eq!(controller.saturation(), Saturation::Lower);
+        controller.update(&0.0, &0.0, 0.1).unwrap();
+        assert_eq!(controller.saturation(), Saturation::Unsaturated);
+        // An error leaves the report as it was.
+        controller.update(&5.0, &0.0, 0.1).unwrap();
+        assert!(controller.update(&f64::NAN, &0.0, 0.1).is_err());
+        assert_eq!(controller.saturation(), Saturation::Upper);
+        controller.reset();
+        assert_eq!(controller.saturation(), Saturation::Unsaturated);
+
+        // A command held back by the rate limit is below what the law asked for.
+        let gains = Gains::parallel(10.0, 0.0, 0.0).unwrap();
+        let mut limited = Pid::builder(gains, limits()).rate_limit(5.0).build().unwrap();
+        limited.update(&0.0, &0.0, 0.1).unwrap();
+        limited.update(&1.0, &0.0, 0.1).unwrap();
+        assert_eq!(limited.saturation(), Saturation::Upper);
+
+        // Tracking reports whether the applied command was outside the limits.
+        let mut tracking = saturating(AntiWindup::Clamping);
+        tracking.track(0.0, 0.0, -3.0, 0.1).unwrap();
+        assert_eq!(tracking.saturation(), Saturation::Lower);
+        tracking.track(0.0, 0.0, 0.5, 0.1).unwrap();
+        assert_eq!(tracking.saturation(), Saturation::Unsaturated);
+    }
+
+    #[test]
+    fn inhibit_holds_the_integrator_in_one_direction_for_one_update() {
+        for scheme in [AntiWindup::Clamping, AntiWindup::BackCalculation { tracking_time: 1.0 }] {
+            let mut controller = Pid::builder(Gains::parallel(0.0, 1.0, 0.0).unwrap(), limits())
+                .anti_windup(scheme)
+                .build()
+                .unwrap();
+            controller.inhibit(Saturation::Upper);
+            assert_eq!(controller.update(&1.0, &0.0, 0.1).unwrap(), 0.0);
+            assert_eq!(controller.state.integral, 0.0);
+            assert_eq!(controller.state.inhibited, Saturation::Unsaturated);
+            // Lapsed: integrates again.
+            assert!((controller.update(&1.0, &0.0, 0.1).unwrap() - 0.1).abs() < 1e-12);
+            // An upper hold allows integration downward.
+            controller.inhibit(Saturation::Upper);
+            assert!(controller.update(&-1.0, &0.0, 0.1).unwrap().abs() < 1e-12);
+            // A lower hold is the mirror image.
+            controller.inhibit(Saturation::Lower);
+            assert!(controller.update(&-1.0, &0.0, 0.1).unwrap().abs() < 1e-12);
+            controller.inhibit(Saturation::Lower);
+            assert!((controller.update(&1.0, &0.0, 0.1).unwrap() - 0.1).abs() < 1e-12);
+            // Unsaturated lifts a pending hold.
+            controller.inhibit(Saturation::Upper);
+            controller.inhibit(Saturation::Unsaturated);
+            assert!((controller.update(&1.0, &0.0, 0.1).unwrap() - 0.2).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn inhibit_survives_an_error_and_is_cleared_by_reset_and_track() {
+        let mut controller = pid(0.0, 1.0, 0.0);
+        controller.inhibit(Saturation::Upper);
+        let before = controller;
+        assert!(controller.update(&1.0, &0.0, -0.1).is_err());
+        assert_eq!(controller, before);
+        assert_eq!(controller.update(&1.0, &0.0, 0.1).unwrap(), 0.0);
+        controller.inhibit(Saturation::Upper);
+        controller.reset();
+        assert_eq!(controller.state.inhibited, Saturation::Unsaturated);
+        controller.inhibit(Saturation::Upper);
+        controller.track(1.0, 0.0, 0.5, 0.1).unwrap();
+        assert_eq!(controller.state.inhibited, Saturation::Unsaturated);
     }
 }
