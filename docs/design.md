@@ -56,6 +56,15 @@ the two crates are meant to feel like one stack.
     and a jittery scheduler stays correct. Direct form I state keeps past inputs and outputs
     meaningful across a coefficient change. Compensators carry no output limits: they shape
     signals, not actuators.
+12. **Feedforward** (#13, James 2026-12-12): feedforward enters a PID loop inside the law,
+    before saturation. `Pid::update_with_feedforward` computes
+    $v_k = k_p e_k + I_k - k_d D_k + u_{\text{ff}}$, and the output limits, rate limit and
+    anti-windup act on that total, so the integrator cannot wind up against a feedforward that
+    saturates the actuator. `loops::Feedforward` computes the linear term
+    $u_{\text{ff}} = k_r r + k_v \dot{r}$, but any model-based term can be passed in.
+    `Controller::update` is the same law with $u_{\text{ff}} = 0$, and
+    `Pid::track_with_feedforward` keeps the switch from manual bumpless while feedforward is
+    active.
 
 ## Open
 
