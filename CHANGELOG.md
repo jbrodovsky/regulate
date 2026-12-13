@@ -15,6 +15,9 @@ minor version bump (0.x) may contain breaking changes.
   its saturation (`limits::Saturation` through the `limits::Saturating` trait) and the outer
   loop holds its integrator in that direction (`loops::Inhibit`), so it does not wind up while
   the inner loop is saturated. `Pid` implements both traits.
+- The `dc_motor_position` example: a position PI cascaded over the speed PI, with a brake that
+  releases late. With the cascade's saturation feedback the late release moves like an
+  unobstructed step; with the loops called by hand it overshoots by 92%.
 - Feedforward: `loops::Feedforward` ($u_{ff} = k_r r + k_v \dot r$) and
   `Pid::update_with_feedforward`, which adds it before saturation so limits and anti-windup see
   the total. `Pid::track_with_feedforward` keeps the manual-to-automatic switch bumpless with
