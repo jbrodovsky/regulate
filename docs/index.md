@@ -34,5 +34,5 @@ geometric attitude control, and so on.
 | Tier | Scope |
 |---|---|
 | 1 | PID (anti-windup, derivative filter, limits), cascaded loops, feedforward, gain scheduling |
-| 2 | Discrete LQR / LQI, LQG with `estimate`, pole placement, lead-lag and notch filters |
+| 2 | Discrete LQR / LQI, LQG by composition with any estimator, pole placement, lead-lag and notch filters |
 | 3 | Geometric SO(3) / SE(3) control, SMC / INDI, control allocation; MPC behind a solver trait after v1 |

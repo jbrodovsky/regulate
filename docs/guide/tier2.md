@@ -49,5 +49,6 @@ $N$ or nearly uncontrollable plants; prefer LQR there.
 
 Controllers take the state as their measurement. When the state is not measured, run an
 estimator and pass its estimate: the separation principle makes LQR on a Kalman filter's mean an
-LQG controller. How regulate and [`estimate`](https://github.com/jbrodovsky/estimate) connect is
-still being decided (design.md, "Open").
+LQG controller. regulate deliberately has no estimator type and no dependency on
+[`estimate`](https://github.com/jbrodovsky/estimate): pass its state estimate (or any other
+estimator's) as the measurement (design.md decision 19).
