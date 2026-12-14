@@ -23,6 +23,17 @@
 //! static, so the controllers keep no state and `reset` does nothing. nalgebra implements
 //! `RealField` for floats only with `std` or `libm`, so this module needs one of them.
 //!
+//! The blocks:
+//!
+//! - [`AttitudeController`]: the body torque that tracks an attitude reference.
+//! - [`PoseController`]: a body-frame force and torque for a fully actuated body.
+//! - [`TranslationController`]: the world-frame force that drives a mass along a position
+//!   reference.
+//! - [`PointingFrame`]: an attitude reference that points one body axis along a vector, with
+//!   its rate and acceleration. With the two above, it composes thrust-vectored control (a
+//!   multirotor, a gimballed rocket); the vehicle loop itself lives in the `quadrotor_circle`
+//!   example, not in the library.
+//!
 //! # Examples
 //!
 //! A half-turn slew of a spacecraft back to its reference attitude:

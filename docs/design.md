@@ -103,9 +103,9 @@ the two crates are meant to feel like one stack.
       vehicles, manipulator end effectors): a world-frame PD force with gravity and reference
       feedforward, rotated into the body frame, alongside the attitude torque. Translation is
       then linear and decoupled from attitude.
-    - Rejected for now: Lee's underactuated multirotor law, which builds the reference attitude
-      from the desired thrust direction and needs the reference's jerk and snap for exact
-      feedforward. It is an open item below.
+    - Not as one controller: Lee's underactuated multirotor law, which builds the reference
+      attitude from the desired thrust direction and needs the reference's jerk and snap for
+      exact feedforward. Decision 20 splits it into generic blocks instead.
 16. **Dependency policy** (#34, James 2026-12-09): `regulate` stays 0.x until every crate that
     appears in its public API is 1.0, so a 1.0 `regulate` never forces a breaking upgrade on
     users through a dependency. Today that is nalgebra (re-exported; simba and num-traits come
@@ -131,12 +131,38 @@ the two crates are meant to feel like one stack.
     or trait, so it stays independent of `estimate`'s manifold and Lie-group design. Revisit
     once `estimate` ships, if a real use needs more than passing a vector. Geometric control
     shares `estimate`'s conventions (decision 15) the same way, through nalgebra's types.
+20. **Pointing references and translational control** (#68, James 2026-12-14): thrust-vectored
+    pose control (a multirotor, a gimballed rocket: any body that pushes along one axis) is
+    composed, not shipped as a controller. Lee's underactuated SE(3) law splits into two
+    generic blocks in `geometric` and some vehicle wiring that lives outside `src`.
+    - `TranslationController`: the world-frame force
+      $F = \operatorname{sat}(m(\ddot{x}_d - g) - k_x e_x - k_v e_v)$ that drives a mass along a
+      position reference. `PoseController` computes its force with the same function, then
+      rotates it into the body frame as before.
+    - `PointingFrame`: an attitude reference that points one body axis along a world-frame
+      vector and turns a second toward a heading, with the reference's body rate and
+      acceleration differentiated exactly from the vectors' first two derivatives. Which axes
+      are chosen is a parameter, so no frame convention (z-up, NED, FLU, FRD) is built in.
+      Degenerate inputs (a vanishing vector, a heading parallel to it) are errors, never a
+      wrong attitude.
+    - The derivatives come from the caller, and `PointingFrame` differentiates exactly what it
+      is given. The `quadrotor_circle` example passes the full commanded force with derivatives
+      from the reference alone (differential flatness): $\dot{f}_d = m x_d^{(3)}$,
+      $\ddot{f}_d = m x_d^{(4)}$. That is exact feedforward on the reference. Off it, the
+      dropped feedback part of $\dot{f}_d$ and $\ddot{f}_d$ makes $\Omega_d$ and
+      $\dot{\Omega}_d$ wrong by a term proportional to the tracking errors, which puts the
+      closed loop outside the hypotheses of Lee's theorem (exponential stability for an
+      attitude error below 90°, almost-global exponential attractiveness below 180°; not
+      almost-global stability). It converges in practice when the attitude loop is much faster
+      than the translational loop. Zero jerk and snap reduce it to the quasi-static case.
+      "Exact on the reference" also needs the translational limits not to clip the reference
+      force $m(\ddot{x}_d - g)$.
+    - Rejected: a bundled thrust-vector controller (vehicle-specific), and leaving everything
+      to the example (the pointing derivatives are error-prone math that deserves tested
+      library code).
 
 ## Open
 
-- **Thrust-vectored pose control.** Lee's SE(3) law for a body that thrusts along one axis
-  (multirotors): reference attitude from the desired force and a heading, with the reference's
-  angular velocity and acceleration from jerk and snap, or a documented approximation.
 - **MPC solver trait** (after v1). The minimum interface that both an embedded QP solver and a
   desktop solver can implement.
 
@@ -145,6 +171,8 @@ the two crates are meant to feel like one stack.
 - `no_std`, allocation-free, panic-free core. Enforced by clippy (`unwrap_used`, `expect_used`,
   `panic`, `indexing_slicing` denied) and a bare-metal CI build.
 - Static dispatch only; no `dyn Controller`.
+- `regulate/src` holds generic controller families and building blocks; vehicle-specific loops
+  live in examples, tests and the user guide (James 2026-12-14).
 - nalgebra is public API and pinned to the same minor version as `estimate` (0.35).
 - Public docs follow one template (summary, `# Arguments`, `# Returns`, `# Errors`, a runnable
   `# Examples`), set out in AGENTS.md and enforced by `cargo xtask doc-lint` in CI.

@@ -8,6 +8,22 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Added
+
+- `geometric::TranslationController`: the world-frame force
+  $F = \operatorname{sat}(m(\ddot{x}_d - g) - k_x e_x - k_v e_v)$ that drives a mass along a
+  position reference, with `TranslationReference` and `TranslationState`. `PoseController`
+  computes its force with the same law; its API and behavior are unchanged.
+- `geometric::PointingFrame`: attitude references that point a chosen body axis along a
+  world-frame vector and turn a second toward a heading, with the reference's body rate and
+  acceleration differentiated exactly from the vectors' derivatives (`VectorDerivatives`).
+  Degenerate inputs are errors. It serves thrust vectoring and antenna or camera pointing.
+- The `quadrotor_circle` example: thrust-vectored tracking of a circle composed from
+  `TranslationController`, `PointingFrame` and `AttitudeController`, checked in CI, with a
+  section in docs/examples.md and "Composing thrust-vectored control" in the tier 3 guide.
+- Design decision 20 (pointing references and translational control), and the constraint that
+  `regulate/src` holds generic controller families and building blocks only.
+
 ## [0.5.0] - 2026-12-14
 
 Toward a stable API: the `Controller` trait is frozen for 1.0, LQI takes separate state and
