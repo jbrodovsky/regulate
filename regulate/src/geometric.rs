@@ -521,7 +521,8 @@ impl<T: Real + RealField> PoseReference<T> {
     }
 }
 
-/// The translational gains of a [`PoseController`]: $k_x$ on position and $k_v$ on velocity.
+/// The translational gains $k_x$ on position and $k_v$ on velocity, of a
+/// [`TranslationController`] or a [`PoseController`].
 ///
 /// For a mass $m$, $k_x = m \omega_n^2$ and $k_v = 2 \zeta m \omega_n$ set the natural frequency
 /// $\omega_n$ and damping $\zeta$ of each axis exactly, since the translational error dynamics
@@ -543,6 +544,301 @@ pub struct PositionGains<T: Real> {
     pub position: T,
     /// The velocity gain $k_v > 0$, in N·s/m.
     pub velocity: T,
+}
+
+/// A reference translational trajectory: position, velocity and acceleration in the world frame.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector3;
+/// use regulate::geometric::TranslationReference;
+///
+/// let hover = TranslationReference::constant(Vector3::new(0.0, 0.0, 10.0_f64));
+/// assert_eq!(hover.velocity.norm(), 0.0);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TranslationReference<T: Real + RealField> {
+    /// The reference position $x_d$ in the world frame, in m.
+    pub position: Vector3<T>,
+    /// The reference velocity $\dot{x}_d$ in the world frame, in m/s.
+    pub velocity: Vector3<T>,
+    /// The reference acceleration $\ddot{x}_d$ in the world frame, in m/s².
+    pub acceleration: Vector3<T>,
+}
+
+impl<T: Real + RealField> TranslationReference<T> {
+    /// Creates a constant reference position, with zero velocity and acceleration.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - The reference position $x_d$, in m.
+    ///
+    /// # Returns
+    ///
+    /// The reference.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector3;
+    /// use regulate::geometric::TranslationReference;
+    ///
+    /// let target = TranslationReference::constant(Vector3::new(1.0_f64, 0.0, 0.0));
+    /// assert_eq!(target.acceleration.norm(), 0.0);
+    /// ```
+    pub fn constant(position: Vector3<T>) -> Self {
+        Self {
+            position,
+            velocity: Vector3::zeros(),
+            acceleration: Vector3::zeros(),
+        }
+    }
+}
+
+/// The measured position and velocity of a body in the world frame.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector3;
+/// use regulate::geometric::TranslationState;
+///
+/// let at_rest = TranslationState { position: Vector3::new(1.0, 2.0, 3.0_f64), velocity: Vector3::zeros() };
+/// assert_eq!(at_rest.position.y, 2.0);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TranslationState<T: Real + RealField> {
+    /// The position $x$ in the world frame, in m.
+    pub position: Vector3<T>,
+    /// The velocity $v = \dot{x}$ in the world frame, in m/s.
+    pub velocity: Vector3<T>,
+}
+
+/// Returns the unsaturated world-frame force that drives a mass along a reference trajectory.
+///
+/// ```math
+/// F = m (\ddot{x}_d - g) - k_x (x - x_d) - k_v (v - \dot{x}_d)
+/// ```
+fn translational_force<T: Real + RealField>(
+    gains: &PositionGains<T>,
+    mass: T,
+    gravity: &Vector3<T>,
+    reference: &TranslationReference<T>,
+    state: &TranslationState<T>,
+) -> Result<Vector3<T>, ControlError> {
+    check_finite(&reference.position)?;
+    check_finite(&reference.velocity)?;
+    check_finite(&reference.acceleration)?;
+    check_finite(&state.position)?;
+    check_finite(&state.velocity)?;
+    let position_error = state.position - reference.position;
+    let velocity_error = state.velocity - reference.velocity;
+    let force =
+        (reference.acceleration - gravity) * mass - position_error * gains.position - velocity_error * gains.velocity;
+    check_finite(&force)?;
+    Ok(force)
+}
+
+/// Translational tracking of a point mass $m$, returning the world-frame force to apply.
+///
+/// The dynamics are $m \ddot{x} = F + m g$, with $g$ the gravitational acceleration in the world
+/// frame. The force cancels gravity, feeds the reference acceleration forward and closes a PD
+/// loop, and is saturated per world axis:
+///
+/// ```math
+/// e_x = x - x_d, \quad e_v = v - \dot{x}_d, \qquad
+/// F = \operatorname{sat}\left( m (\ddot{x}_d - g) - k_x e_x - k_v e_v \right)
+/// ```
+///
+/// Unsaturated, each axis of the error obeys $m \ddot{e}_x + k_v \dot{e}_x + k_x e_x = 0$. It is
+/// the outer loop of pose control: a fully actuated body rotates $F$ into its body frame (as
+/// [`PoseController`] does), and a body that thrusts along one axis points that axis along $F$.
+/// The law is static, so it keeps no state and `reset` does nothing.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector3;
+/// use regulate::geometric::{PositionGains, TranslationController, TranslationReference, TranslationState};
+/// use regulate::{ControlError, Controller, OutputLimits};
+///
+/// let gains = PositionGains { position: 2.0, velocity: 4.0 };
+/// let gravity = Vector3::new(0.0, 0.0, -9.81);
+/// let mut controller = TranslationController::new(gains, 2.0, gravity, [OutputLimits::symmetric(50.0)?; 3])?;
+/// // On the reference, the force only holds the 2 kg body up against gravity.
+/// let reference = TranslationReference::constant(Vector3::new(0.0, 0.0, 5.0));
+/// let state = TranslationState { position: Vector3::new(0.0, 0.0, 5.0), velocity: Vector3::zeros() };
+/// let force = controller.update(&reference, &state, 0.01)?;
+/// assert!((force - Vector3::new(0.0, 0.0, 19.62)).norm() < 1e-12);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TranslationController<T: Real + RealField> {
+    gains: PositionGains<T>,
+    mass: T,
+    gravity: Vector3<T>,
+    limits: [OutputLimits<T>; 3],
+}
+
+impl<T: Real + RealField> TranslationController<T> {
+    /// Creates a translational controller.
+    ///
+    /// # Arguments
+    ///
+    /// * `gains` - The gains $k_x$ and $k_v$.
+    /// * `mass` - The mass $m$, in kg.
+    /// * `gravity` - The gravitational acceleration $g$ in the world frame, in m/s², for
+    ///   example $(0, 0, -9.81)$ with $z$ up. Zero in orbit or for a body that floats.
+    /// * `limits` - The force limits along each world axis, in N.
+    ///
+    /// # Returns
+    ///
+    /// The controller.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if a gain, the mass or gravity is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if a gain or the mass is not positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector3;
+    /// use regulate::geometric::{PositionGains, TranslationController};
+    /// use regulate::{ControlError, OutputLimits};
+    ///
+    /// let gains = PositionGains { position: 2.0, velocity: -4.0 };
+    /// assert_eq!(
+    ///     TranslationController::new(gains, 1.0, Vector3::zeros(), [OutputLimits::symmetric(10.0)?; 3]),
+    ///     Err(ControlError::InvalidParameter)
+    /// );
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn new(
+        gains: PositionGains<T>,
+        mass: T,
+        gravity: Vector3<T>,
+        limits: [OutputLimits<T>; 3],
+    ) -> Result<Self, ControlError> {
+        check_positive(gains.position)?;
+        check_positive(gains.velocity)?;
+        check_positive(mass)?;
+        check_finite(&gravity)?;
+        Ok(Self {
+            gains,
+            mass,
+            gravity,
+            limits,
+        })
+    }
+
+    /// Returns the gains.
+    ///
+    /// # Returns
+    ///
+    /// $k_x$ and $k_v$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Vector3;
+    /// # use regulate::geometric::{PositionGains, TranslationController};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// let gains = PositionGains { position: 2.0, velocity: 4.0 };
+    /// let controller = TranslationController::new(gains, 1.0, Vector3::zeros(), [OutputLimits::symmetric(10.0)?; 3])?;
+    /// assert_eq!(controller.gains(), &gains);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn gains(&self) -> &PositionGains<T> {
+        &self.gains
+    }
+
+    /// Returns the mass $m$.
+    ///
+    /// # Returns
+    ///
+    /// $m$, in kg.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Vector3;
+    /// # use regulate::geometric::{PositionGains, TranslationController};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// # let gains = PositionGains { position: 2.0, velocity: 4.0 };
+    /// let controller = TranslationController::new(gains, 1.5, Vector3::zeros(), [OutputLimits::symmetric(10.0)?; 3])?;
+    /// assert_eq!(controller.mass(), 1.5);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn mass(&self) -> T {
+        self.mass
+    }
+
+    /// Returns the gravitational acceleration $g$ in the world frame.
+    ///
+    /// # Returns
+    ///
+    /// $g$, in m/s².
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Vector3;
+    /// # use regulate::geometric::{PositionGains, TranslationController};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// # let gains = PositionGains { position: 2.0, velocity: 4.0 };
+    /// let gravity = Vector3::new(0.0, 0.0, -9.81);
+    /// let controller = TranslationController::new(gains, 1.0, gravity, [OutputLimits::symmetric(10.0)?; 3])?;
+    /// assert_eq!(controller.gravity(), &gravity);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn gravity(&self) -> &Vector3<T> {
+        &self.gravity
+    }
+
+    /// Returns the force limits along each world axis.
+    ///
+    /// # Returns
+    ///
+    /// The limits on $F_x$, $F_y$ and $F_z$, in N.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Vector3;
+    /// # use regulate::geometric::{PositionGains, TranslationController};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// # let gains = PositionGains { position: 2.0, velocity: 4.0 };
+    /// let controller = TranslationController::new(gains, 1.0, Vector3::zeros(), [OutputLimits::symmetric(10.0)?; 3])?;
+    /// assert!(controller.limits().iter().all(|limits| limits.upper() == 10.0));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn limits(&self) -> &[OutputLimits<T>; 3] {
+        &self.limits
+    }
+}
+
+impl<T: Real + RealField> Controller for TranslationController<T> {
+    type Scalar = T;
+    type Setpoint = TranslationReference<T>;
+    type Measurement = TranslationState<T>;
+    type Output = Vector3<T>;
+
+    fn update(
+        &mut self,
+        setpoint: &TranslationReference<T>,
+        measurement: &TranslationState<T>,
+        time_step: T,
+    ) -> Result<Vector3<T>, ControlError> {
+        check_time_step(time_step)?;
+        let force = translational_force(&self.gains, self.mass, &self.gravity, setpoint, measurement)?;
+        Ok(saturate(&force, &self.limits))
+    }
+
+    fn reset(&mut self) {}
 }
 
 /// A body-frame force and torque.
@@ -788,17 +1084,23 @@ impl<T: Real + RealField> Controller for PoseController<T> {
         time_step: T,
     ) -> Result<Wrench<T>, ControlError> {
         check_time_step(time_step)?;
-        check_finite(&setpoint.position)?;
-        check_finite(&setpoint.velocity)?;
-        check_finite(&setpoint.acceleration)?;
-        check_finite(&measurement.position)?;
-        check_finite(&measurement.velocity)?;
+        let translation_reference = TranslationReference {
+            position: setpoint.position,
+            velocity: setpoint.velocity,
+            acceleration: setpoint.acceleration,
+        };
+        let translation_state = TranslationState {
+            position: measurement.position,
+            velocity: measurement.velocity,
+        };
+        let world_force = translational_force(
+            &self.gains,
+            self.mass,
+            &self.gravity,
+            &translation_reference,
+            &translation_state,
+        )?;
         let torque = self.attitude.torque(&setpoint.attitude, &measurement.attitude)?;
-        let position_error = measurement.position - setpoint.position;
-        let velocity_error = measurement.velocity - setpoint.velocity;
-        let world_force = (setpoint.acceleration - self.gravity) * self.mass
-            - position_error * self.gains.position
-            - velocity_error * self.gains.velocity;
         let body_force = measurement.attitude.attitude.inverse_transform_vector(&world_force);
         check_finite(&body_force)?;
         Ok(Wrench {
@@ -1087,6 +1389,145 @@ mod tests {
             ),
             (2.0, -9.81, 4.0, 0.25)
         );
+    }
+
+    fn translation_controller(limit: f64) -> TranslationController<f64> {
+        // m = 2 kg, ω_n = 2 rad/s, ζ = 0.7: k_x = m ω_n², k_v = 2 ζ m ω_n.
+        let gains = PositionGains {
+            position: 8.0,
+            velocity: 5.6,
+        };
+        let limits = [OutputLimits::symmetric(limit).unwrap(); 3];
+        TranslationController::new(gains, 2.0, Vector3::new(0.0, 0.0, -9.81), limits).unwrap()
+    }
+
+    #[test]
+    fn translation_error_follows_the_designed_second_order_response() {
+        let mut translation = translation_controller(1e3);
+        let (mass, natural_frequency, damping) = (2.0, 2.0, 0.7);
+        let gravity = Vector3::new(0.0, 0.0, -9.81);
+        let target = Vector3::new(3.0, -1.0, 10.0);
+        let initial_error = Vector3::new(1.0, -0.5, 2.0);
+        let reference = TranslationReference::constant(target);
+        let mut state = TranslationState {
+            position: target + initial_error,
+            velocity: Vector3::zeros(),
+        };
+        let time_step = 1e-4;
+        for _ in 0..10_000 {
+            let force = translation.update(&reference, &state, time_step).unwrap();
+            state.velocity += (force / mass + gravity) * time_step;
+            state.position += state.velocity * time_step;
+        }
+        // e(t) = e₀ e^{-ζω_n t} (cos ω_d t + ζ/√(1-ζ²) sin ω_d t) at t = 1 s.
+        let damped = natural_frequency * f64::sqrt(1.0 - damping * damping);
+        let decay = f64::exp(-damping * natural_frequency)
+            * (f64::cos(damped) + damping / f64::sqrt(1.0 - damping * damping) * f64::sin(damped));
+        let error = state.position - target;
+        assert!(
+            (error - initial_error * decay).norm() < 1e-3 * initial_error.norm(),
+            "{error} vs {}",
+            initial_error * decay
+        );
+    }
+
+    #[test]
+    fn translation_saturates_per_world_axis_and_validates() {
+        let mut translation = translation_controller(5.0);
+        let reference = TranslationReference::constant(Vector3::new(100.0, 0.0, 0.0));
+        let state = TranslationState {
+            position: Vector3::zeros(),
+            velocity: Vector3::zeros(),
+        };
+        assert_eq!(
+            translation.update(&reference, &state, 0.01).unwrap(),
+            Vector3::new(5.0, 0.0, 5.0)
+        );
+        let lost = TranslationState {
+            velocity: Vector3::new(f64::NAN, 0.0, 0.0),
+            ..state
+        };
+        assert_eq!(
+            translation.update(&reference, &lost, 0.01),
+            Err(ControlError::NonFinite)
+        );
+        let bad_reference = TranslationReference {
+            acceleration: Vector3::new(0.0, f64::INFINITY, 0.0),
+            ..reference
+        };
+        assert_eq!(
+            translation.update(&bad_reference, &state, 0.01),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(
+            translation.update(&reference, &state, 0.0),
+            Err(ControlError::InvalidParameter)
+        );
+        let gains = *translation.gains();
+        let limits = *translation.limits();
+        assert_eq!(
+            TranslationController::new(gains, 0.0, Vector3::zeros(), limits),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(
+            TranslationController::new(gains, 1.0, Vector3::new(f64::NAN, 0.0, 0.0), limits),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(
+            (
+                translation.mass(),
+                translation.gravity().z,
+                gains.velocity,
+                limits[0].upper()
+            ),
+            (2.0, -9.81, 5.6, 5.0)
+        );
+        translation.reset();
+    }
+
+    #[test]
+    fn pose_force_is_the_rotated_translational_force() {
+        let mut translation = translation_controller(1e3);
+        let attitude = controller(10.0);
+        let mut pose = PoseController::new(
+            *translation.gains(),
+            translation.mass(),
+            *translation.gravity(),
+            *translation.limits(),
+            attitude,
+        )
+        .unwrap();
+        let tilted = UnitQuaternion::from_scaled_axis(Vector3::new(0.4, -0.7, 1.2));
+        let reference = PoseReference {
+            position: Vector3::new(1.0, 2.0, 3.0),
+            velocity: Vector3::new(0.5, 0.0, -0.2),
+            acceleration: Vector3::new(0.1, -0.3, 0.0),
+            attitude: AttitudeReference::constant(UnitQuaternion::identity()),
+        };
+        let state = PoseState {
+            position: Vector3::new(-1.0, 0.5, 2.0),
+            velocity: Vector3::new(0.0, 0.3, 0.1),
+            attitude: AttitudeState {
+                attitude: tilted,
+                angular_velocity: Vector3::zeros(),
+            },
+        };
+        let world_force = translation
+            .update(
+                &TranslationReference {
+                    position: reference.position,
+                    velocity: reference.velocity,
+                    acceleration: reference.acceleration,
+                },
+                &TranslationState {
+                    position: state.position,
+                    velocity: state.velocity,
+                },
+                0.01,
+            )
+            .unwrap();
+        let wrench = pose.update(&reference, &state, 0.01).unwrap();
+        assert!((wrench.force - tilted.inverse_transform_vector(&world_force)).norm() < 1e-12);
     }
 
     #[test]
