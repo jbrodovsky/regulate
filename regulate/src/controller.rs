@@ -65,6 +65,10 @@ use crate::{ControlError, Real};
 /// reference state and an estimate. Scalar controllers set both to `Self::Scalar`. Each
 /// controller has exactly one scalar type, so it is an associated type, not a parameter.
 ///
+/// The trait is frozen for 1.0 (design decision 18): its associated types and required methods
+/// will not change, and anything added later is a provided method, so implementations written
+/// today keep compiling.
+///
 /// # Examples
 ///
 /// Code generic over any scalar controller:

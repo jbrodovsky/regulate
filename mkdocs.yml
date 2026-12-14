@@ -66,3 +66,4 @@ nav:
   - Examples: examples.md
   - Design decisions: design.md
   - Benchmarks: benchmarks.md
+  - API review: api-review.md
