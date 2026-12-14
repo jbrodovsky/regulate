@@ -147,6 +147,7 @@ pub fn attitude_error<T: Real + RealField>(reference: &UnitQuaternion<T>, attitu
 /// assert_eq!(state.angular_velocity.z, 1.0);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AttitudeState<T: Real + RealField> {
     /// The attitude $R$, mapping body-frame vectors to the world frame.
     pub attitude: UnitQuaternion<T>,
@@ -172,6 +173,7 @@ pub struct AttitudeState<T: Real + RealField> {
 /// assert_eq!(spin.angular_velocity.z, 0.5);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AttitudeReference<T: Real + RealField> {
     /// The reference attitude $R_d$.
     pub attitude: UnitQuaternion<T>,
@@ -226,6 +228,7 @@ impl<T: Real + RealField> AttitudeReference<T> {
 /// assert!((gains.rate - 0.2).abs() < 1e-12);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AttitudeGains<T: Real> {
     /// The attitude gain $k_R > 0$, in N·m (per unit of $e_R$).
     pub attitude: T,
@@ -453,6 +456,7 @@ impl<T: Real + RealField> Controller for AttitudeController<T> {
 /// assert_eq!(at_rest.position.z, 3.0);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PoseState<T: Real + RealField> {
     /// The position $x$ in the world frame, in m.
     pub position: Vector3<T>,
@@ -474,6 +478,7 @@ pub struct PoseState<T: Real + RealField> {
 /// assert_eq!(hover.acceleration.norm(), 0.0);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PoseReference<T: Real + RealField> {
     /// The reference position $x_d$ in the world frame, in m.
     pub position: Vector3<T>,
@@ -532,6 +537,7 @@ impl<T: Real + RealField> PoseReference<T> {
 /// assert_eq!(gains.velocity, 2.0 * gains.position);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct PositionGains<T: Real> {
     /// The position gain $k_x > 0$, in N/m.
     pub position: T,
@@ -551,6 +557,7 @@ pub struct PositionGains<T: Real> {
 /// assert_eq!(wrench.torque.norm(), 0.0);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Wrench<T: Real + RealField> {
     /// The force $f$ in the body frame, in N.
     pub force: Vector3<T>,

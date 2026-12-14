@@ -52,6 +52,8 @@ jobs:
             flags: --exclude regulate-firmware --no-default-features --features alloc
           - name: no_std + libm
             flags: --exclude regulate-firmware --no-default-features --features libm
+          - name: serde
+            flags: --features serde
     steps:
       - uses: actions/checkout@v7
       - name: Install pinned toolchain
@@ -70,6 +72,7 @@ jobs:
         run: rustup toolchain install && rustup show
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      - run: cargo test -p regulate --features serde
 
   examples:
     name: examples
@@ -183,6 +186,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # No std on the target, so any accidental std use in the core fails to link here.
       - run: cargo build -p regulate --no-default-features --features libm --target thumbv7em-none-eabihf
+      - run: cargo build -p regulate --no-default-features --features libm,serde --target thumbv7em-none-eabihf
       # The PID firmware example, linted as the target sees it: the clippy job only builds its
       # host half.
       - run: cargo clippy -p regulate-firmware --target thumbv7em-none-eabihf
