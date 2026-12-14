@@ -506,9 +506,17 @@ impl<T: Real + RealField> VectorDerivatives<T> {
 }
 
 /// Returns $\sqrt{\epsilon}$ for the scalar type: the tolerance below which two directions count
-/// as parallel or an angle from perpendicular counts as zero.
+/// as parallel. It guards a numerical blow-up, so it scales with the precision.
 fn direction_tolerance<T: Real + RealField>() -> T {
     Real::sqrt(T::default_epsilon())
+}
+
+/// Returns $10^{-3}$: how far from perpendicular, as $\lvert a \cdot c \rvert$ of unit axes, a pair
+/// of mounting axes may be. It checks the input data, not rounding, so it is the same in `f32`
+/// and `f64`: axes written to three decimals pass, and a pair meant to be perpendicular but
+/// wrong by more than about 0.06° does not.
+fn perpendicular_tolerance<T: Real + RealField>() -> T {
+    nalgebra::convert(1e-3)
 }
 
 /// Returns the unit vector $u = w / \lVert w \rVert$ and its first two time derivatives.
@@ -613,7 +621,8 @@ impl<T: Real + RealField> PointingFrame<T> {
     /// Creates a pointing frame from the body axis to point and the body axis to head.
     ///
     /// Both axes are normalized, and the heading axis is made exactly perpendicular to the
-    /// pointing axis, so a slightly imprecise pair (from a configuration file, say) is accepted.
+    /// pointing axis, so a slightly imprecise pair (from a configuration file, say) is accepted:
+    /// axes written to three decimals are close enough.
     ///
     /// # Arguments
     ///
@@ -629,8 +638,8 @@ impl<T: Real + RealField> PointingFrame<T> {
     /// # Errors
     ///
     /// [`ControlError::NonFinite`] if an axis contains a NaN or $\pm\infty$ or its norm
-    /// overflows, and [`ControlError::InvalidParameter`] if an axis is zero or the two are not
-    /// perpendicular to within $\sqrt{\epsilon}$.
+    /// overflows, and [`ControlError::InvalidParameter`] if an axis is zero or the two are more
+    /// than $10^{-3}$ from perpendicular ($\lvert a \cdot c \rvert > 10^{-3}$ once normalized).
     ///
     /// # Examples
     ///
@@ -648,7 +657,7 @@ impl<T: Real + RealField> PointingFrame<T> {
         let pointing = normalized(&VectorDerivatives::constant(pointing_axis))?.value;
         let heading = normalized(&VectorDerivatives::constant(heading_axis))?.value;
         let alignment = pointing.dot(&heading);
-        if Real::abs(alignment) > direction_tolerance() {
+        if Real::abs(alignment) > perpendicular_tolerance() {
             return Err(ControlError::InvalidParameter);
         }
         let heading = normalized(&VectorDerivatives::constant(heading - pointing * alignment))?.value;
@@ -2041,10 +2050,22 @@ mod tests {
             (frame.pointing_axis(), frame.heading_axis()),
             (Vector3::z(), Vector3::x())
         );
-        // A heading axis 1e-9 rad from perpendicular (below the √ε tolerance) is accepted and made
-        // exactly perpendicular.
+        // A heading axis 1e-9 rad from perpendicular is accepted and made exactly perpendicular.
         let frame = PointingFrame::new(Vector3::z(), Vector3::new(1.0, 0.0, 1e-9)).unwrap();
         assert_eq!(frame.heading_axis(), Vector3::x());
+        // Axes of a generic mounting written to four decimals, as in a configuration file, are
+        // about 1e-4 from perpendicular: accepted in f64 as in f32.
+        let mounting = UnitQuaternion::from_scaled_axis(Vector3::new(0.3, -0.7, 1.1));
+        let rounded = |axis: Vector3<f64>| axis.map(|entry| (entry * 1e4).round() / 1e4);
+        let (pointing, heading) = (rounded(mounting * Vector3::z()), rounded(mounting * Vector3::x()));
+        assert!(pointing.normalize().dot(&heading.normalize()).abs() > 1e-6);
+        let frame = PointingFrame::new(pointing, heading).unwrap();
+        assert!(frame.pointing_axis().dot(&frame.heading_axis()).abs() < 1e-15);
+        // A pair 0.01 rad from perpendicular is a wrong pair, not a rounded one.
+        assert_eq!(
+            PointingFrame::new(Vector3::z(), Vector3::new(f64::cos(0.01), 0.0, f64::sin(0.01))),
+            Err(ControlError::InvalidParameter)
+        );
     }
 
     #[test]

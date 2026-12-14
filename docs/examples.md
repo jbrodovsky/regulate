@@ -196,11 +196,11 @@ SE(3). The plant is a rigid body of mass $m = 1.5$ kg and inertia
 $J = \operatorname{diag}(0.02, 0.02, 0.04)$ kg·m², in a $z$-up world, with the thrust $f$ along
 body $+z$:
 
-```math
+$$
 m \ddot{x} = f R e_3 + m g, \qquad
 J \dot{\Omega} + \Omega \times J \Omega = M, \qquad
 \dot{R} = R \hat{\Omega}
-```
+$$
 
 Each period, at 1 kHz:
 
@@ -226,7 +226,9 @@ loop is ten times faster than the translational one; the tier 3 guide's
 [Composing thrust-vectored control](guide/tier3.md#composing-thrust-vectored-control) says what
 that does and does not guarantee. The force limits, ±40 N per axis, sit above the reference force
 $m(\ddot{x}_d - g)$, at most 15 N on the circle, so they never clip it there and the feedforward
-stays exact.
+stays exact. The up axis is also held to at least 3 N, which keeps $f_d$ away from zero, where
+the pointing reference's rates blow up; the circle needs 14.7 N, so that limit never clips the
+reference either.
 
 The translational gains place each axis at $\omega_n = 2$ rad/s, $\zeta = 1$:
 $k_x = m \omega_n^2 = 6$ N/m and $k_v = 2 \zeta m \omega_n = 6$ N·s/m. The attitude gains place

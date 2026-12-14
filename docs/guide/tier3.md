@@ -120,6 +120,20 @@ times faster in the example. Zero jerk and snap reduce it to the quasi-static ca
 reference force $m(\ddot{x}_d - g)$, or the force no longer matches the derivatives passed in.
 Choose limits above it everywhere on the path.
 
+Keep the commanded force away from zero. The thrust direction is $f_d / \lVert f_d \rVert$, so
+$\Omega_d$ and $\dot{\Omega}_d$ grow as $1 / \lVert f_d \rVert$: a force near zero (a command to
+fall, or to descend faster than gravity) asks for huge rates, and an exactly zero force returns
+`InvalidParameter`. Lee's law assumes the same. A positive lower limit on the translational
+loop's up axis keeps $f_d$ away from zero and above the horizon: with $z$ up,
+`OutputLimits::new(f_min, f_max)` as the third limit, with $f_{\min}$ below the reference
+force's upward component everywhere on the path, so that it never clips the reference. The
+example uses 3 N against the 14.7 N its level circle needs. The heading has a singularity of the
+same kind: the rates grow as $1 / \sin\theta$, with $\theta$ the angle between the heading and
+the force, and a heading within $\sqrt{\epsilon}$ of parallel returns `InvalidParameter`. A
+horizontal heading stays well away from the thrust direction while the tilt stays well below
+90°. In a flight loop, hold the last good reference for a period that returns an error, rather
+than stopping the loop.
+
 ## Sliding mode control
 
 `nonlinear::SlidingMode` drives the sliding variable $s = \dot{e} + \lambda e$ (with

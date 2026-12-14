@@ -73,6 +73,11 @@ const ATTITUDE_DAMPING: f64 = 0.8;
 /// $m(\ddot{x}_d - g)$ is at most $m \sqrt{(r\omega^2)^2 + \lVert g \rVert^2} \approx 15$ N, so the
 /// limits never clip it there and the flatness feedforward stays exact.
 const FORCE_LIMIT: f64 = 40.0;
+/// The smallest upward force the translational loop may command, in N. It keeps $f_d$ away from
+/// zero, where the pointing reference's rates grow as $1 / \lVert f_d \rVert$, and above the
+/// horizon. The level circle needs $m \lVert g \rVert \approx 14.7$ N upward, so it never clips the
+/// reference.
+const MIN_LIFT: f64 = 3.0;
 /// The largest thrust the rotors can produce, in N.
 const MAX_THRUST: f64 = 40.0;
 /// The torque limit about each body axis, in N·m.
@@ -206,7 +211,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         position_gains,
         MASS,
         gravity,
-        [OutputLimits::symmetric(FORCE_LIMIT)?; 3],
+        [
+            OutputLimits::symmetric(FORCE_LIMIT)?,
+            OutputLimits::symmetric(FORCE_LIMIT)?,
+            OutputLimits::new(MIN_LIFT, FORCE_LIMIT)?,
+        ],
     )?;
     // k_R = J ω_n², k_Ω = 2ζ J ω_n on the largest inertia; the lighter axes are faster and better damped.
     let attitude_gains = AttitudeGains {
