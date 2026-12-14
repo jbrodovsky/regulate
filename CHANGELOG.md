@@ -8,6 +8,12 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-14
+
+Thrust-vectored pose control from generic blocks: a translational force law and pointing
+references in `geometric`, composed into a quadrotor that tracks a circle, with no
+vehicle-specific controller in the library.
+
 ### Added
 
 - `geometric::TranslationController`: the world-frame force
@@ -171,7 +177,8 @@ loop, and examples on the desktop and a Cortex-M4F.
 
 A placeholder release that reserved the crate name on crates.io.
 
-[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/jbrodovsky/regulate/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jbrodovsky/regulate/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jbrodovsky/regulate/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jbrodovsky/regulate/compare/v0.2.0...v0.3.0

@@ -7,7 +7,7 @@ Controllers only ever see the plant through its model and its measurements. Buil
 and every command is bounded and finite. One `no_std`, panic-free API runs from a desktop
 simulation to a flight controller.
 
-!!! warning "Status: 0.5, tiers 1 to 3"
+!!! warning "Status: 0.6, tiers 1 to 3"
     Tier 1: the `Controller` trait, a PID controller (anti-windup, derivative filter, output and
     rate limits, bumpless transfer), cascaded loops with saturation feedback, feedforward, gain
     scheduling, and lead-lag and notch compensators. Tier 2: discrete state-space models, the
