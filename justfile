@@ -12,7 +12,7 @@ default:
     @just --list
 
 # Every CI job, in order.
-ci: fmt clippy test examples coverage rustdoc doc-lint user-guide bare-metal qemu
+ci: fmt clippy test examples coverage rustdoc doc-lint api-audit user-guide bare-metal qemu
 
 # rustfmt: check formatting.
 fmt:
@@ -63,6 +63,12 @@ rustdoc:
 # doc comments: every public item follows the template in AGENTS.md ("Doc comments").
 doc-lint:
     cargo xtask doc-lint
+
+# public API audit: no unapproved crate in the API (design.md decision 16). Needs a nightly
+# toolchain and `cargo install cargo-public-api`. CI also reports an API diff and semver check.
+api-audit:
+    cargo +nightly public-api -p regulate --all-features --simplified > target/public-api.txt
+    cargo xtask api-audit target/public-api.txt
 
 # user guide (mkdocs), strict build.
 user-guide:
