@@ -1,6 +1,6 @@
 # API review (pre-1.0)
 
-A pass over the public API as of 0.4 plus the `serde` feature, against the
+A pass over the public API as of 0.5, against the
 [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/checklist.html) and this
 project's design rules. Items marked **Decision** needed the maintainer; their outcome is
 recorded with them. The rest are notes.
@@ -58,7 +58,7 @@ recorded with them. The rest are notes.
    `nonlinear::Indi` need `std` or `libm`, and the serde impls need `serde`. docs.rs builds
    default features, which include `std`, so the modules appear but the serde impls do not.
    **Action** (small): set `all-features = true` in `[package.metadata.docs.rs]` before the
-   next publish.
+   next publish. **Done in 0.5.0.**
 8. **`ControlError` variants.** `NonFinite`, `InvalidParameter`, `DimensionMismatch`,
    `NotConverged`. `InvalidParameter` is carrying many meanings (uncontrollable plant,
    non-symmetric weight, bad limit). Option: split later; `#[non_exhaustive]` keeps that

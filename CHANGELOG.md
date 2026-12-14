@@ -8,8 +8,16 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-14
+
+Toward a stable API: the `Controller` trait is frozen for 1.0, LQI takes separate state and
+integrator weights, and gains, limits and configs serialize with the new `serde` feature.
+
 ### Added
 
+- User guide chapters for tier 2 (model-based design) and tier 3 (geometric control, sliding
+  mode, INDI and allocation), and an API review against the Rust API Guidelines
+  (docs/api-review.md).
 - Criterion benchmarks (`cargo bench -p regulate`) and docs/benchmarks.md with desktop timings
   and the embedded cycle-count method.
 - `serde` feature: `Serialize`/`Deserialize` for gains, limits, configs and plain data types
@@ -147,7 +155,8 @@ loop, and examples on the desktop and a Cortex-M4F.
 
 A placeholder release that reserved the crate name on crates.io.
 
-[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/jbrodovsky/regulate/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jbrodovsky/regulate/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/jbrodovsky/regulate/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/jbrodovsky/regulate/compare/v0.1.0...v0.2.0
