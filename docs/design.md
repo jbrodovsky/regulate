@@ -120,6 +120,11 @@ the two crates are meant to feel like one stack.
     (`OutputLimits`, `pid::Gains`, `loops::Feedforward`) deserialize through their constructors,
     so an invalid file is an error, not an invalid value. Controllers themselves (internal state)
     are not serializable yet.
+18. **`Controller` trait frozen** (#30, James 2026-12-14): the trait of decision 8 is the 1.0
+    trait. After PID, LQR, LQI, sliding mode, INDI and geometric control it needs no change, so
+    the associated types, `update` and `reset` stay as they are through 1.0. Provided methods
+    may still be added later, since that is not breaking; none is planned. The API review
+    (docs/api-review.md) records the evidence.
 
 ## Open
 
