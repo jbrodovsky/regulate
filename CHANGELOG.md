@@ -10,6 +10,8 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- Criterion benchmarks (`cargo bench -p regulate`) and docs/benchmarks.md with desktop timings
+  and the embedded cycle-count method.
 - `serde` feature: `Serialize`/`Deserialize` for gains, limits, configs and plain data types
   (including the geometric gains, references, states and `Wrench`). Validated types deserialize
   through their constructors, so an invalid file is an error. Works on `no_std`.

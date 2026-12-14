@@ -63,3 +63,4 @@ nav:
       - "Tier 1: PID and loop structures": guide/tier1.md
   - Examples: examples.md
   - Design decisions: design.md
+  - Benchmarks: benchmarks.md
