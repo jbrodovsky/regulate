@@ -42,7 +42,10 @@ fn gains_limits_and_configs_round_trip() {
 #[test]
 fn geometric_gains_and_references_round_trip() {
     use nalgebra::{UnitQuaternion, Vector3};
-    use regulate::geometric::{AttitudeGains, AttitudeReference, PositionGains, Wrench};
+    use regulate::geometric::{
+        AttitudeGains, AttitudeReference, PositionGains, TranslationReference, TranslationState, VectorDerivatives,
+        Wrench,
+    };
 
     let gains = AttitudeGains {
         attitude: 0.5,
@@ -77,6 +80,32 @@ fn geometric_gains_and_references_round_trip() {
     };
     let text = serde_json::to_string(&wrench).unwrap();
     assert_eq!(serde_json::from_str::<Wrench<f64>>(&text).unwrap(), wrench);
+
+    let reference = TranslationReference {
+        position: Vector3::new(1.0, 2.0, 3.0),
+        velocity: Vector3::new(0.0, 0.5, 0.0),
+        acceleration: Vector3::new(-0.1, 0.0, 0.0),
+    };
+    let text = serde_json::to_string(&reference).unwrap();
+    assert_eq!(
+        serde_json::from_str::<TranslationReference<f64>>(&text).unwrap(),
+        reference
+    );
+
+    let state = TranslationState {
+        position: Vector3::new(0.5_f32, 0.0, 3.0),
+        velocity: Vector3::new(0.0, 0.0, -0.2),
+    };
+    let text = serde_json::to_string(&state).unwrap();
+    assert_eq!(serde_json::from_str::<TranslationState<f32>>(&text).unwrap(), state);
+
+    let force = VectorDerivatives {
+        value: Vector3::new(0.0, 3.0, 14.7),
+        rate: Vector3::new(0.0, 0.0, 0.1),
+        acceleration: Vector3::new(-3.0, 0.0, 0.0),
+    };
+    let text = serde_json::to_string(&force).unwrap();
+    assert_eq!(serde_json::from_str::<VectorDerivatives<f64>>(&text).unwrap(), force);
 }
 
 #[test]

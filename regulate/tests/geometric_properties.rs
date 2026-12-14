@@ -2,6 +2,8 @@
 //!
 //! Over random gains, inertias, references and states: every `Ok` command is finite and inside
 //! its limits, and the attitude error is bounded by one, since $\lVert e_R \rVert = \sin\theta$.
+//! Over random mountings, pointing vectors and headings, a pointing reference is finite, its
+//! quaternion is unit, and it points the pointing axis along the vector.
 
 // The geometric module needs nalgebra's `RealField` for floats, which needs `std` or `libm`.
 #![cfg(any(feature = "std", feature = "libm"))]
@@ -9,8 +11,9 @@
 use nalgebra::{Matrix3, UnitQuaternion, Vector3};
 use proptest::prelude::*;
 use regulate::geometric::{
-    AttitudeController, AttitudeGains, AttitudeReference, AttitudeState, PoseController, PoseReference, PoseState,
-    PositionGains, attitude_error,
+    AttitudeController, AttitudeGains, AttitudeReference, AttitudeState, PointingFrame, PoseController, PoseReference,
+    PoseState, PositionGains, TranslationController, TranslationReference, TranslationState, VectorDerivatives,
+    attitude_error,
 };
 use regulate::{Controller, OutputLimits};
 
@@ -49,6 +52,15 @@ fn attitude_reference() -> impl Strategy<Value = AttitudeReference<f64>> {
             angular_velocity,
             angular_acceleration,
         }
+    })
+}
+
+/// A world-frame vector with a value up to `bound` and rates and accelerations up to 1e2 and 1e3.
+fn vector_derivatives(bound: f64) -> impl Strategy<Value = VectorDerivatives<f64>> {
+    (vector(bound), vector(1e2), vector(1e3)).prop_map(|(value, rate, acceleration)| VectorDerivatives {
+        value,
+        rate,
+        acceleration,
     })
 }
 
@@ -106,5 +118,47 @@ proptest! {
         for (entry, limits) in wrench.torque.iter().zip(controller.attitude().limits().iter()) {
             prop_assert!(entry.is_finite() && limits.contains(*entry));
         }
+    }
+
+    #[test]
+    fn translation_forces_are_finite_and_inside_the_limits(
+        (position, velocity, mass, force_limit) in (1e-3..100.0, 1e-3..100.0, 1e-2..100.0, 1e-2..1e3),
+        gravity in vector(20.0),
+        (reference_position, reference_velocity, reference_acceleration) in (vector(1e3), vector(1e2), vector(1e2)),
+        (measured_position, measured_velocity) in (vector(1e3), vector(1e2)),
+        time_step in 1e-4..1.0,
+    ) {
+        let gains = PositionGains { position, velocity };
+        let mut controller = TranslationController::new(gains, mass, gravity, [OutputLimits::symmetric(force_limit)?; 3])?;
+        let reference = TranslationReference {
+            position: reference_position,
+            velocity: reference_velocity,
+            acceleration: reference_acceleration,
+        };
+        let state = TranslationState { position: measured_position, velocity: measured_velocity };
+        let force = controller.update(&reference, &state, time_step)?;
+        for (entry, limits) in force.iter().zip(controller.limits().iter()) {
+            prop_assert!(entry.is_finite() && limits.contains(*entry));
+        }
+    }
+
+    #[test]
+    fn pointing_references_are_finite_unit_and_aligned(
+        mounting in rotation(),
+        pointing in vector_derivatives(1e4),
+        heading in vector_derivatives(1e2),
+    ) {
+        // Away from the degenerate inputs: a vanishing pointing vector, or a heading within 1e-3 rad
+        // of parallel to it. Every remaining input must give a reference, not only a finite error.
+        prop_assume!(pointing.value.norm() > 1e-3 && heading.value.norm() > 1e-3);
+        let direction = pointing.value.normalize();
+        prop_assume!(direction.cross(&heading.value.normalize()).norm() > 1e-3);
+        let pointing_axis = mounting * Vector3::z();
+        let frame = PointingFrame::new(pointing_axis, mounting * Vector3::x())?;
+        let reference = frame.reference(&pointing, &heading)?;
+        prop_assert!(reference.angular_velocity.iter().all(|entry| entry.is_finite()));
+        prop_assert!(reference.angular_acceleration.iter().all(|entry| entry.is_finite()));
+        prop_assert!((reference.attitude.as_ref().norm() - 1.0).abs() < 1e-12);
+        prop_assert!((reference.attitude * pointing_axis - direction).norm() < 1e-9);
     }
 }
