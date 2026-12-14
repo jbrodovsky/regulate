@@ -59,4 +59,6 @@ workspace = true
 
 # docs.rs runs rustdoc from the package directory.
 [package.metadata.docs.rs]
+# Every feature, so the serde impls are documented too (std, libm and serde do not conflict).
+all-features = true
 rustdoc-args = ["--html-in-header", "katex-header.html"]

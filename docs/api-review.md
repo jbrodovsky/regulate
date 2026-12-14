@@ -1,6 +1,6 @@
 # API review (pre-1.0)
 
-A pass over the public API as of 0.4 plus the `serde` feature, against the
+A pass over the public API as of 0.5, against the
 [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/checklist.html) and this
 project's design rules. Items marked **Decision** needed the maintainer; their outcome is
 recorded with them. The rest are notes.
@@ -47,7 +47,10 @@ recorded with them. The rest are notes.
    `generic_const_exprs` stabilizes it can go, but removing a parameter is breaking.
    **Decision: replace it** (James, 2026-12-14) with a constructor that takes the augmented
    weights as separate state and integral blocks ($Q_x$, $Q_z$, cross term zero), which needs
-   no `NA`. Most users want block-diagonal weights anyway.
+   no `NA`. Most users want block-diagonal weights anyway. **Done in 0.5.0:**
+   `Lqi::new(plant, Q_x, Q_z, R, limits)`. The $(N + P)$-sized Riccati equation is still solved,
+   by the same structured doubling as `solve_dare`, on a private matrix type stored as four
+   static blocks with its own pivoted Gauss-Jordan inverse.
 6. **Naming.** `Feedforward::command` computes a value without state, so not `update`; fine.
    `loops::Schedule::evaluate` likewise. `allocation` uses free functions because it is
    stateless and $B$ often changes per step. Note only.
@@ -55,7 +58,7 @@ recorded with them. The rest are notes.
    `nonlinear::Indi` need `std` or `libm`, and the serde impls need `serde`. docs.rs builds
    default features, which include `std`, so the modules appear but the serde impls do not.
    **Action** (small): set `all-features = true` in `[package.metadata.docs.rs]` before the
-   next publish.
+   next publish. **Done in 0.5.0.**
 8. **`ControlError` variants.** `NonFinite`, `InvalidParameter`, `DimensionMismatch`,
    `NotConverged`. `InvalidParameter` is carrying many meanings (uncontrollable plant,
    non-symmetric weight, bad limit). Option: split later; `#[non_exhaustive]` keeps that
@@ -63,6 +66,4 @@ recorded with them. The rest are notes.
 
 ## Before 1.0
 
-- Implement finding 5.
-- Action 7.
 - The nalgebra 1.0 gate (decision 16, #36).

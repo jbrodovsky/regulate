@@ -6,10 +6,10 @@
 //! a temperature loop are written the same way. The core is `no_std`, allocation-free and
 //! panic-free, so one API runs from a desktop simulation to a flight controller.
 //!
-//! **Status:** 0.4, tiers 1 to 3. Every tier in the README roadmap is in place, from
+//! **Status:** 0.5, tiers 1 to 3. Every tier in the README roadmap is in place, from
 //! [`pid::Pid`] and the [`loops`] structures through state feedback in `linear` to geometric,
-//! sliding mode, INDI and allocation control. MPC comes after 1.0. The API may change between
-//! minor versions before 1.0.
+//! sliding mode, INDI and allocation control. MPC comes after 1.0. The [`Controller`] trait is
+//! frozen for 1.0; the rest of the API may change between minor versions before 1.0.
 //!
 //! Modules, grouped by roadmap tier. Those marked with an asterisk need the `std` or `libm`
 //! feature, for nalgebra's `RealField` or for $\tan$:

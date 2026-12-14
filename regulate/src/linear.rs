@@ -207,24 +207,277 @@ pub fn solve_dare<T: Real + RealField, const N: usize, const M: usize>(
     let input_cost_inverse = Cholesky::new(*input_cost)
         .ok_or(ControlError::InvalidParameter)?
         .inverse();
-    let mut transition = *a;
-    let mut gramian = b * input_cost_inverse * b.transpose();
-    let mut solution = *state_cost;
+    structured_doubling(*a, b * input_cost_inverse * b.transpose(), *state_cost)
+}
+
+/// The square-matrix operations the structured doubling algorithm needs, so one iteration runs
+/// on an $N \times N$ matrix and on an $(N + P) \times (N + P)$ matrix stored as [`Augmented`]
+/// blocks.
+trait DoublingMatrix<T: Real + RealField>: Copy {
+    /// Returns the identity.
+    fn identity() -> Self;
+    /// Returns `self + other`.
+    fn plus(&self, other: &Self) -> Self;
+    /// Returns `self - other`.
+    fn minus(&self, other: &Self) -> Self;
+    /// Returns `self * other`.
+    fn times(&self, other: &Self) -> Self;
+    /// Returns `self * scale`.
+    fn scaled(&self, scale: T) -> Self;
+    /// Returns the transpose.
+    fn transposed(&self) -> Self;
+    /// Returns the inverse, or `None` if the matrix is singular.
+    fn inverted(&self) -> Option<Self>;
+    /// Returns the induced infinity norm, the largest absolute row sum.
+    fn row_sum_norm(&self) -> T;
+    /// Returns `true` if every entry is finite.
+    fn all_finite(&self) -> bool;
+}
+
+impl<T: Real + RealField, const N: usize> DoublingMatrix<T> for SMatrix<T, N, N> {
+    fn identity() -> Self {
+        Self::identity()
+    }
+    fn plus(&self, other: &Self) -> Self {
+        self + other
+    }
+    fn minus(&self, other: &Self) -> Self {
+        self - other
+    }
+    fn times(&self, other: &Self) -> Self {
+        self * other
+    }
+    fn scaled(&self, scale: T) -> Self {
+        self * scale
+    }
+    fn transposed(&self) -> Self {
+        self.transpose()
+    }
+    fn inverted(&self) -> Option<Self> {
+        self.try_inverse()
+    }
+    fn row_sum_norm(&self) -> T {
+        infinity_norm(self)
+    }
+    fn all_finite(&self) -> bool {
+        check_finite(self).is_ok()
+    }
+}
+
+/// Runs the structured doubling algorithm from $A_0 = A$, $G_0 = B R^{-1} B^\top$, $H_0 = Q$
+/// (see [`solve_dare`]) and returns the symmetrized limit of $H_k$.
+fn structured_doubling<T: Real + RealField, S: DoublingMatrix<T>>(
+    transition: S,
+    gramian: S,
+    state_cost: S,
+) -> Result<S, ControlError> {
+    let (mut transition, mut gramian, mut solution) = (transition, gramian, state_cost);
     for _ in 0..MAX_DOUBLING_STEPS {
-        let coupling = (SMatrix::<T, N, N>::identity() + gramian * solution)
-            .try_inverse()
+        let coupling = S::identity()
+            .plus(&gramian.times(&solution))
+            .inverted()
             .ok_or(ControlError::NotConverged)?;
-        let next_solution = solution + transition.transpose() * solution * coupling * transition;
-        gramian += transition * coupling * gramian * transition.transpose();
-        transition = transition * coupling * transition;
-        check_finite(&next_solution).map_err(|_| ControlError::NotConverged)?;
-        let change = infinity_norm(&(next_solution - solution));
+        let next_solution = solution.plus(
+            &transition
+                .transposed()
+                .times(&solution)
+                .times(&coupling)
+                .times(&transition),
+        );
+        gramian = gramian.plus(
+            &transition
+                .times(&coupling)
+                .times(&gramian)
+                .times(&transition.transposed()),
+        );
+        transition = transition.times(&coupling).times(&transition);
+        if !next_solution.all_finite() {
+            return Err(ControlError::NotConverged);
+        }
+        let change = next_solution.minus(&solution).row_sum_norm();
         solution = next_solution;
-        if change <= T::default_epsilon() * Real::max(T::ONE, infinity_norm(&solution)) {
-            return Ok((solution + solution.transpose()) * T::HALF);
+        if change <= T::default_epsilon() * Real::max(T::ONE, solution.row_sum_norm()) {
+            return Ok(solution.plus(&solution.transposed()).scaled(T::HALF));
         }
     }
     Err(ControlError::NotConverged)
+}
+
+/// A square matrix of size $N + P$, stored as four static blocks because stable Rust cannot
+/// write $N + P$ in a type:
+///
+/// ```math
+/// X = \begin{bmatrix} X_{11} & X_{12} \\ X_{21} & X_{22} \end{bmatrix},
+/// \qquad X_{11} \in \mathbb{R}^{N \times N},\ X_{22} \in \mathbb{R}^{P \times P}
+/// ```
+///
+/// It is the LQI augmented state's matrix type, for the structured doubling algorithm.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Augmented<T: Real + RealField, const N: usize, const P: usize> {
+    /// $X_{11}$, $N \times N$.
+    top_left: SMatrix<T, N, N>,
+    /// $X_{12}$, $N \times P$.
+    top_right: SMatrix<T, N, P>,
+    /// $X_{21}$, $P \times N$.
+    bottom_left: SMatrix<T, P, N>,
+    /// $X_{22}$, $P \times P$.
+    bottom_right: SMatrix<T, P, P>,
+}
+
+impl<T: Real + RealField, const N: usize, const P: usize> Augmented<T, N, P> {
+    /// Returns $\operatorname{diag}(X_{11}, X_{22})$.
+    fn block_diagonal(top_left: SMatrix<T, N, N>, bottom_right: SMatrix<T, P, P>) -> Self {
+        Self {
+            top_left,
+            top_right: SMatrix::zeros(),
+            bottom_left: SMatrix::zeros(),
+            bottom_right,
+        }
+    }
+
+    /// Returns the block product $X Y$.
+    fn product(&self, other: &Self) -> Self {
+        Self {
+            top_left: self.top_left * other.top_left + self.top_right * other.bottom_left,
+            top_right: self.top_left * other.top_right + self.top_right * other.bottom_right,
+            bottom_left: self.bottom_left * other.top_left + self.bottom_right * other.bottom_left,
+            bottom_right: self.bottom_left * other.top_right + self.bottom_right * other.bottom_right,
+        }
+    }
+
+    /// Returns entry $(i, j)$ of the full matrix, or zero outside it.
+    fn entry(&self, row: usize, column: usize) -> T {
+        let entry = match (row.checked_sub(N), column.checked_sub(N)) {
+            (None, None) => self.top_left.get((row, column)),
+            (None, Some(block_column)) => self.top_right.get((row, block_column)),
+            (Some(block_row), None) => self.bottom_left.get((block_row, column)),
+            (Some(block_row), Some(block_column)) => self.bottom_right.get((block_row, block_column)),
+        };
+        entry.copied().unwrap_or(T::ZERO)
+    }
+
+    /// Sets entry $(i, j)$ of the full matrix; does nothing outside it.
+    fn set_entry(&mut self, row: usize, column: usize, value: T) {
+        let entry = match (row.checked_sub(N), column.checked_sub(N)) {
+            (None, None) => self.top_left.get_mut((row, column)),
+            (None, Some(block_column)) => self.top_right.get_mut((row, block_column)),
+            (Some(block_row), None) => self.bottom_left.get_mut((block_row, column)),
+            (Some(block_row), Some(block_column)) => self.bottom_right.get_mut((block_row, block_column)),
+        };
+        if let Some(entry) = entry {
+            *entry = value;
+        }
+    }
+
+    /// Replaces row $i$ with $x_i - f x_k$ over the full matrix of width `size`.
+    fn subtract_scaled_row(&mut self, target: usize, source: usize, factor: T, size: usize) {
+        for column in 0..size {
+            let value = self.entry(target, column) - factor * self.entry(source, column);
+            self.set_entry(target, column, value);
+        }
+    }
+
+    /// Returns $X^{-1}$ by Gauss-Jordan elimination with partial pivoting, or `None` if $X$ is
+    /// singular.
+    fn inverse(&self) -> Option<Self> {
+        let size = N.checked_add(P)?;
+        let mut reduced = *self;
+        let mut inverse = Self::block_diagonal(SMatrix::identity(), SMatrix::identity());
+        for pivot in 0..size {
+            let pivot_row = (pivot..size).fold(pivot, |best, row| {
+                if Real::abs(reduced.entry(row, pivot)) > Real::abs(reduced.entry(best, pivot)) {
+                    row
+                } else {
+                    best
+                }
+            });
+            let pivot_value = reduced.entry(pivot_row, pivot);
+            if pivot_value == T::ZERO || !Real::is_finite(pivot_value) {
+                return None;
+            }
+            for column in 0..size {
+                for matrix in [&mut reduced, &mut inverse] {
+                    let (upper, lower) = (matrix.entry(pivot, column), matrix.entry(pivot_row, column));
+                    // Swap rows `pivot` and `pivot_row` and scale the pivot to one; written in
+                    // this order so it also holds when the two rows are the same.
+                    matrix.set_entry(pivot_row, column, upper);
+                    matrix.set_entry(pivot, column, lower / pivot_value);
+                }
+            }
+            for row in (0..size).filter(|row| *row != pivot) {
+                let factor = reduced.entry(row, pivot);
+                if factor != T::ZERO {
+                    reduced.subtract_scaled_row(row, pivot, factor, size);
+                    inverse.subtract_scaled_row(row, pivot, factor, size);
+                }
+            }
+        }
+        Some(inverse)
+    }
+}
+
+impl<T: Real + RealField, const N: usize, const P: usize> DoublingMatrix<T> for Augmented<T, N, P> {
+    fn identity() -> Self {
+        Self::block_diagonal(SMatrix::identity(), SMatrix::identity())
+    }
+    fn plus(&self, other: &Self) -> Self {
+        Self {
+            top_left: self.top_left + other.top_left,
+            top_right: self.top_right + other.top_right,
+            bottom_left: self.bottom_left + other.bottom_left,
+            bottom_right: self.bottom_right + other.bottom_right,
+        }
+    }
+    fn minus(&self, other: &Self) -> Self {
+        Self {
+            top_left: self.top_left - other.top_left,
+            top_right: self.top_right - other.top_right,
+            bottom_left: self.bottom_left - other.bottom_left,
+            bottom_right: self.bottom_right - other.bottom_right,
+        }
+    }
+    fn times(&self, other: &Self) -> Self {
+        self.product(other)
+    }
+    fn scaled(&self, scale: T) -> Self {
+        Self {
+            top_left: self.top_left * scale,
+            top_right: self.top_right * scale,
+            bottom_left: self.bottom_left * scale,
+            bottom_right: self.bottom_right * scale,
+        }
+    }
+    fn transposed(&self) -> Self {
+        Self {
+            top_left: self.top_left.transpose(),
+            top_right: self.bottom_left.transpose(),
+            bottom_left: self.top_right.transpose(),
+            bottom_right: self.bottom_right.transpose(),
+        }
+    }
+    fn inverted(&self) -> Option<Self> {
+        self.inverse()
+    }
+    fn row_sum_norm(&self) -> T {
+        let absolute_sum = |sum: T, entry: &T| sum + Real::abs(*entry);
+        let top = self
+            .top_left
+            .row_iter()
+            .zip(self.top_right.row_iter())
+            .map(|(left, right)| right.iter().fold(left.iter().fold(T::ZERO, absolute_sum), absolute_sum));
+        let bottom = self
+            .bottom_left
+            .row_iter()
+            .zip(self.bottom_right.row_iter())
+            .map(|(left, right)| right.iter().fold(left.iter().fold(T::ZERO, absolute_sum), absolute_sum));
+        top.chain(bottom).fold(T::ZERO, Real::max)
+    }
+    fn all_finite(&self) -> bool {
+        check_finite(&self.top_left).is_ok()
+            && check_finite(&self.top_right).is_ok()
+            && check_finite(&self.bottom_left).is_ok()
+            && check_finite(&self.bottom_right).is_ok()
+    }
 }
 
 /// A continuous-time linear model $\dot{x} = A x + B u$, $y = C x + D u$.
@@ -1022,13 +1275,13 @@ impl<T: Real + RealField, const N: usize, const M: usize> Controller for StateFe
 /// A first-order lag tracks a unit setpoint with no steady-state error:
 ///
 /// ```
-/// use nalgebra::{Matrix1, Matrix2, Vector1};
+/// use nalgebra::{Matrix1, Vector1};
 /// use regulate::linear::{DiscreteStateSpace, Lqi};
 /// use regulate::{ControlError, Controller, OutputLimits};
 ///
 /// let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
-/// let state_cost = Matrix2::new(1.0, 0.0, 0.0, 0.1);
-/// let mut controller = Lqi::new(&plant, &state_cost, &Matrix1::new(1.0), [OutputLimits::symmetric(10.0)?])?;
+/// let (state_cost, integral_cost, input_cost) = (Matrix1::new(1.0), Matrix1::new(0.1), Matrix1::new(1.0));
+/// let mut controller = Lqi::new(&plant, &state_cost, &integral_cost, &input_cost, [OutputLimits::symmetric(10.0)?])?;
 /// let mut state = Vector1::new(0.0);
 /// for _ in 0..500 {
 ///     let input = controller.update(&Vector1::new(1.0), &state, 0.1)?;
@@ -1047,16 +1300,32 @@ pub struct Lqi<T: Real + RealField, const N: usize, const M: usize, const P: usi
 }
 
 impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T, N, M, P> {
-    /// Designs an LQI controller for a discrete plant.
+    /// Designs an LQI controller from separate weights on the state and on the integrator.
     ///
-    /// The augmented state $[x; z]$ has $N_a = N + P$ entries; Rust cannot yet compute $N + P$ in
-    /// a type, so $N_a$ is a separate const parameter, inferred from `state_cost` and checked.
+    /// The augmented weight is block diagonal, so the cost is
+    ///
+    /// ```math
+    /// J = \sum_k x_k^\top Q_x x_k + z_k^\top Q_z z_k + u_k^\top R u_k
+    /// ```
+    ///
+    /// and the gain comes from the discrete Riccati equation of the augmented plant, solved by
+    /// structured doubling as in [`solve_dare`], with $X$ the solution:
+    ///
+    /// ```math
+    /// \begin{bmatrix} K_x & K_z \end{bmatrix} = (R + B^\top X_{11} B)^{-1}
+    /// \begin{bmatrix} B^\top (X_{11} A - X_{12} C) & B^\top X_{12} \end{bmatrix}
+    /// ```
+    ///
+    /// A solution exists when the augmented plant is stabilizable, which needs $(A, B)$
+    /// stabilizable and no plant zero at $z = 1$ (so $P \le M$).
     ///
     /// # Arguments
     ///
     /// * `plant` - The discrete plant $(A, B, C, 0)$.
-    /// * `state_cost` - The $N_a \times N_a$ weight on $[x; z]$.
-    /// * `input_cost` - The $M \times M$ input weight $R$.
+    /// * `state_cost` - The $N \times N$ state weight $Q_x$, symmetric positive semidefinite.
+    /// * `integral_cost` - The $P \times P$ integrator weight $Q_z$, symmetric positive
+    ///   semidefinite. Larger values remove the tracking error faster.
+    /// * `input_cost` - The $M \times M$ input weight $R$, symmetric positive definite.
     /// * `limits` - The limits of each of the $M$ input channels.
     ///
     /// # Returns
@@ -1065,44 +1334,70 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T,
     ///
     /// # Errors
     ///
-    /// - [`ControlError::DimensionMismatch`] if $N_a \ne N + P$.
-    /// - [`ControlError::InvalidParameter`] if $D \ne 0$ or the weights are invalid.
-    /// - [`ControlError::NonFinite`] or [`ControlError::NotConverged`] from [`lqr_gain`].
+    /// - [`ControlError::NonFinite`] if a weight has a NaN or $\pm\infty$ entry.
+    /// - [`ControlError::InvalidParameter`] if $D \ne 0$, a weight is not symmetric, or $R$ is not
+    ///   positive definite.
+    /// - [`ControlError::NotConverged`] if the augmented plant has no stabilizing solution.
     ///
     /// # Examples
     ///
     /// ```
-    /// use nalgebra::{Matrix1, Matrix3};
+    /// use nalgebra::Matrix1;
     /// use regulate::linear::{DiscreteStateSpace, Lqi};
     /// use regulate::{ControlError, OutputLimits};
     ///
     /// let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
-    /// let wrong_size = Matrix3::<f64>::identity();
+    /// let (state_cost, integral_cost, input_cost) = (Matrix1::new(1.0), Matrix1::new(0.1), Matrix1::new(1.0));
     /// let limits = [OutputLimits::symmetric(1.0)?];
+    /// let controller = Lqi::new(&plant, &state_cost, &integral_cost, &input_cost, limits)?;
+    /// assert!(controller.state_gain()[0] > 0.0);
     /// assert_eq!(
-    ///     Lqi::new(&plant, &wrong_size, &Matrix1::new(1.0), limits),
-    ///     Err(ControlError::DimensionMismatch { expected: 2, found: 3 })
+    ///     Lqi::new(&plant, &state_cost, &integral_cost, &Matrix1::new(-1.0), limits),
+    ///     Err(ControlError::InvalidParameter)
     /// );
     /// # Ok::<(), ControlError>(())
     /// ```
-    pub fn new<const NA: usize>(
+    pub fn new(
         plant: &DiscreteStateSpace<T, N, M, P>,
-        state_cost: &SMatrix<T, NA, NA>,
+        state_cost: &SMatrix<T, N, N>,
+        integral_cost: &SMatrix<T, P, P>,
         input_cost: &SMatrix<T, M, M>,
         limits: [OutputLimits<T>; M],
     ) -> Result<Self, ControlError> {
-        let expected = N.checked_add(P).ok_or(ControlError::InvalidParameter)?;
-        if NA != expected {
-            return Err(ControlError::DimensionMismatch { expected, found: NA });
-        }
+        check_finite(state_cost)?;
+        check_finite(integral_cost)?;
+        check_finite(input_cost)?;
+        check_symmetric(state_cost)?;
+        check_symmetric(integral_cost)?;
+        check_symmetric(input_cost)?;
         if plant.d().iter().any(|entry| *entry != T::ZERO) {
             return Err(ControlError::InvalidParameter);
         }
-        let (augmented_a, augmented_b) = augment::<T, N, M, P, NA>(plant);
-        let gain = lqr_gain(&augmented_a, &augmented_b, state_cost, input_cost)?;
+        let input_cost_inverse = Cholesky::new(*input_cost)
+            .ok_or(ControlError::InvalidParameter)?
+            .inverse();
+        // A_a = [A 0; -C I], G = B_a R^{-1} B_a^T with B_a = [B; 0], and Q_a = diag(Q_x, Q_z).
+        let transition = Augmented {
+            top_left: *plant.a(),
+            top_right: SMatrix::zeros(),
+            bottom_left: -plant.c(),
+            bottom_right: SMatrix::identity(),
+        };
+        let gramian =
+            Augmented::block_diagonal(plant.b() * input_cost_inverse * plant.b().transpose(), SMatrix::zeros());
+        let weight = Augmented::block_diagonal(*state_cost, *integral_cost);
+        let solution = structured_doubling(transition, gramian, weight)?;
+        let input_term = input_cost + plant.b().transpose() * solution.top_left * plant.b();
+        let input_term_inverse = Cholesky::new(input_term).ok_or(ControlError::NotConverged)?.inverse();
+        let state_gain = input_term_inverse
+            * plant.b().transpose()
+            * (solution.top_left * plant.a() - solution.top_right * plant.c());
+        let integral_gain = input_term_inverse * plant.b().transpose() * solution.top_right;
+        check_finite(&state_gain)?;
+        check_finite(&integral_gain)?;
         Ok(Self {
-            state_gain: SMatrix::from_fn(|row, column| entry_or_zero(&gain, row, Some(column))),
-            integral_gain: SMatrix::from_fn(|row, column| entry_or_zero(&gain, row, N.checked_add(column))),
+            state_gain,
+            integral_gain,
             output_matrix: *plant.c(),
             limits,
             integral: SVector::zeros(),
@@ -1118,11 +1413,11 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T,
     /// # Examples
     ///
     /// ```
-    /// # use nalgebra::{Matrix1, Matrix2};
+    /// # use nalgebra::Matrix1;
     /// # use regulate::linear::{DiscreteStateSpace, Lqi};
     /// # use regulate::{ControlError, OutputLimits};
     /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
-    /// let controller = Lqi::new(&plant, &Matrix2::identity(), &Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
+    /// let controller = Lqi::new(&plant, &Matrix1::new(1.0), &Matrix1::new(1.0), &Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
     /// assert!(controller.state_gain()[0] > 0.0);
     /// # Ok::<(), ControlError>(())
     /// ```
@@ -1139,11 +1434,11 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T,
     /// # Examples
     ///
     /// ```
-    /// # use nalgebra::{Matrix1, Matrix2};
+    /// # use nalgebra::Matrix1;
     /// # use regulate::linear::{DiscreteStateSpace, Lqi};
     /// # use regulate::{ControlError, OutputLimits};
     /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
-    /// let controller = Lqi::new(&plant, &Matrix2::identity(), &Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
+    /// let controller = Lqi::new(&plant, &Matrix1::new(1.0), &Matrix1::new(1.0), &Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
     /// // Integrating r - y needs a negative gain in u = -K_z z.
     /// assert!(controller.integral_gain()[0] < 0.0);
     /// # Ok::<(), ControlError>(())
@@ -1161,49 +1456,17 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T,
     /// # Examples
     ///
     /// ```
-    /// # use nalgebra::{Matrix1, Matrix2, Vector1};
+    /// # use nalgebra::{Matrix1, Vector1};
     /// # use regulate::linear::{DiscreteStateSpace, Lqi};
     /// # use regulate::{ControlError, OutputLimits};
     /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
-    /// let controller = Lqi::new(&plant, &Matrix2::identity(), &Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
+    /// let controller = Lqi::new(&plant, &Matrix1::new(1.0), &Matrix1::new(1.0), &Matrix1::new(1.0), [OutputLimits::symmetric(1.0)?])?;
     /// assert_eq!(controller.integral(), &Vector1::new(0.0));
     /// # Ok::<(), ControlError>(())
     /// ```
     pub const fn integral(&self) -> &SVector<T, P> {
         &self.integral
     }
-}
-
-/// Builds the LQI augmented pair $\left(\begin{smallmatrix} A & 0 \\ -C & I \end{smallmatrix}\right)$,
-/// $\left(\begin{smallmatrix} B \\ 0 \end{smallmatrix}\right)$; the caller checks $N_a = N + P$.
-fn augment<T: Real + RealField, const N: usize, const M: usize, const P: usize, const NA: usize>(
-    plant: &DiscreteStateSpace<T, N, M, P>,
-) -> (SMatrix<T, NA, NA>, SMatrix<T, NA, M>) {
-    let augmented_a = SMatrix::from_fn(|row, column| match (row.checked_sub(N), column.checked_sub(N)) {
-        (None, None) => entry_or_zero(plant.a(), row, Some(column)),
-        (Some(output_row), None) => -entry_or_zero(plant.c(), output_row, Some(column)),
-        (Some(output_row), Some(integral_column)) if output_row == integral_column => T::ONE,
-        _ => T::ZERO,
-    });
-    let augmented_b = SMatrix::from_fn(|row, column| {
-        if row < N {
-            entry_or_zero(plant.b(), row, Some(column))
-        } else {
-            T::ZERO
-        }
-    });
-    (augmented_a, augmented_b)
-}
-
-/// Returns `matrix[(row, column)]`, or zero if the column is `None` or out of range.
-fn entry_or_zero<T: Real + RealField, const R: usize, const C: usize>(
-    matrix: &SMatrix<T, R, C>,
-    row: usize,
-    column: Option<usize>,
-) -> T {
-    column
-        .and_then(|column| matrix.get((row, column)).copied())
-        .unwrap_or(T::ZERO)
 }
 
 impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Controller for Lqi<T, N, M, P> {
@@ -1237,11 +1500,11 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contro
     /// # Examples
     ///
     /// ```
-    /// # use nalgebra::{Matrix1, Matrix2, Vector1};
+    /// # use nalgebra::{Matrix1, Vector1};
     /// # use regulate::linear::{DiscreteStateSpace, Lqi};
     /// # use regulate::{ControlError, Controller, OutputLimits};
     /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
-    /// let mut controller = Lqi::new(&plant, &Matrix2::identity(), &Matrix1::new(1.0), [OutputLimits::symmetric(5.0)?])?;
+    /// let mut controller = Lqi::new(&plant, &Matrix1::new(1.0), &Matrix1::new(1.0), &Matrix1::new(1.0), [OutputLimits::symmetric(5.0)?])?;
     /// controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1)?;
     /// assert_eq!(controller.integral(), &Vector1::new(1.0));
     /// # Ok::<(), ControlError>(())
@@ -1268,11 +1531,11 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contro
     /// # Examples
     ///
     /// ```
-    /// # use nalgebra::{Matrix1, Matrix2, Vector1};
+    /// # use nalgebra::{Matrix1, Vector1};
     /// # use regulate::linear::{DiscreteStateSpace, Lqi};
     /// # use regulate::{ControlError, Controller, OutputLimits};
     /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
-    /// let mut controller = Lqi::new(&plant, &Matrix2::identity(), &Matrix1::new(1.0), [OutputLimits::symmetric(5.0)?])?;
+    /// let mut controller = Lqi::new(&plant, &Matrix1::new(1.0), &Matrix1::new(1.0), &Matrix1::new(1.0), [OutputLimits::symmetric(5.0)?])?;
     /// controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1)?;
     /// controller.reset();
     /// assert_eq!(controller.integral(), &Vector1::new(0.0));
@@ -1286,7 +1549,7 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nalgebra::{Matrix1, Matrix1x2, Matrix2, Matrix2x1, Vector1, Vector2};
+    use nalgebra::{Matrix1, Matrix1x2, Matrix2, Matrix2x1, Matrix3, Vector1, Vector2};
 
     fn oscillator() -> ContinuousStateSpace<f64, 2, 1, 1> {
         // Undamped, ω = 2: ẋ1 = x2, ẋ2 = -4 x1 + u.
@@ -1506,9 +1769,9 @@ mod tests {
     #[test]
     fn lqi_tracks_an_oscillator_without_offset() {
         let plant = oscillator().discretize(0.05).unwrap();
-        let state_cost = nalgebra::Matrix3::from_diagonal(&nalgebra::Vector3::new(1.0, 0.1, 1.0));
+        let state_cost = Matrix2::new(1.0, 0.0, 0.0, 0.1);
         let limits = [OutputLimits::symmetric(100.0).unwrap()];
-        let mut controller = Lqi::new(&plant, &state_cost, &Matrix1::new(0.1), limits).unwrap();
+        let mut controller = Lqi::new(&plant, &state_cost, &Matrix1::new(1.0), &Matrix1::new(0.1), limits).unwrap();
         let mut state = Vector2::zeros();
         for _ in 0..2000 {
             let input = controller.update(&Vector1::new(0.5), &state, 0.05).unwrap();
@@ -1520,7 +1783,14 @@ mod tests {
     #[test]
     fn lqi_holds_its_integrator_while_saturated() {
         let limits = [OutputLimits::symmetric(1e-3).unwrap()];
-        let mut controller = Lqi::new(&lag(), &Matrix2::identity(), &Matrix1::new(1.0), limits).unwrap();
+        let mut controller = Lqi::new(
+            &lag(),
+            &Matrix1::new(1.0),
+            &Matrix1::new(1.0),
+            &Matrix1::new(1.0),
+            limits,
+        )
+        .unwrap();
         controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1).unwrap();
         assert_eq!(controller.integral(), &Vector1::new(1.0));
         let command = controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1).unwrap();
@@ -1540,10 +1810,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            Lqi::new(&feedthrough, &Matrix2::identity(), &Matrix1::new(1.0), limits),
+            Lqi::new(
+                &feedthrough,
+                &Matrix1::new(1.0),
+                &Matrix1::new(1.0),
+                &Matrix1::new(1.0),
+                limits
+            ),
             Err(ControlError::InvalidParameter)
         );
-        let mut controller = Lqi::new(&lag(), &Matrix2::identity(), &Matrix1::new(1.0), limits).unwrap();
+        let mut controller = Lqi::new(
+            &lag(),
+            &Matrix1::new(1.0),
+            &Matrix1::new(1.0),
+            &Matrix1::new(1.0),
+            limits,
+        )
+        .unwrap();
         assert_eq!(
             controller.update(&Vector1::new(f64::NAN), &Vector1::new(0.0), 0.1),
             Err(ControlError::NonFinite)
@@ -1554,6 +1837,163 @@ mod tests {
         );
         assert_eq!(controller.integral(), &Vector1::new(0.0));
         assert!(controller.state_gain()[0] > 0.0 && controller.integral_gain()[0] < 0.0);
+    }
+
+    /// LQR on the augmented plant, built by hand at a size the test can name: the oracle for
+    /// `Lqi::new`, which solves the same problem in blocks.
+    fn augmented_lqr_gain<const N: usize, const M: usize, const P: usize, const NA: usize>(
+        plant: &DiscreteStateSpace<f64, N, M, P>,
+        state_cost: &SMatrix<f64, N, N>,
+        integral_cost: &SMatrix<f64, P, P>,
+        input_cost: &SMatrix<f64, M, M>,
+    ) -> SMatrix<f64, M, NA> {
+        let mut a = SMatrix::<f64, NA, NA>::zeros();
+        a.fixed_view_mut::<N, N>(0, 0).copy_from(plant.a());
+        a.fixed_view_mut::<P, N>(N, 0).copy_from(&-plant.c());
+        a.fixed_view_mut::<P, P>(N, N).fill_with_identity();
+        let mut b = SMatrix::<f64, NA, M>::zeros();
+        b.fixed_view_mut::<N, M>(0, 0).copy_from(plant.b());
+        let mut q = SMatrix::<f64, NA, NA>::zeros();
+        q.fixed_view_mut::<N, N>(0, 0).copy_from(state_cost);
+        q.fixed_view_mut::<P, P>(N, N).copy_from(integral_cost);
+        lqr_gain(&a, &b, &q, input_cost).unwrap()
+    }
+
+    #[test]
+    fn lqi_block_weights_match_lqr_on_the_augmented_plant() {
+        // One input and one output on two states: the augmented plant is 3 x 3.
+        let plant = oscillator().discretize(0.05).unwrap();
+        let (state_cost, integral_cost, input_cost) =
+            (Matrix2::new(1.0, 0.0, 0.0, 0.1), Matrix1::new(1.0), Matrix1::new(0.1));
+        let expected = augmented_lqr_gain::<2, 1, 1, 3>(&plant, &state_cost, &integral_cost, &input_cost);
+        let limits = [OutputLimits::symmetric(100.0).unwrap()];
+        let controller = Lqi::new(&plant, &state_cost, &integral_cost, &input_cost, limits).unwrap();
+        assert!((controller.state_gain() - expected.fixed_columns::<2>(0)).abs().max() < 1e-9);
+        assert!(
+            (controller.integral_gain() - expected.fixed_columns::<1>(2))
+                .abs()
+                .max()
+                < 1e-9
+        );
+
+        // Two inputs and two coupled outputs, with full weights: the augmented plant is 4 x 4.
+        let plant = DiscreteStateSpace::new(
+            Matrix2::new(1.0, 0.1, -0.2, 0.95),
+            Matrix2::new(0.0, 0.05, 0.1, 0.0),
+            Matrix2::new(1.0, 0.5, 0.0, 1.0),
+            Matrix2::zeros(),
+            0.1,
+        )
+        .unwrap();
+        let state_cost = Matrix2::new(2.0, 0.3, 0.3, 1.0);
+        let integral_cost = Matrix2::new(0.5, -0.1, -0.1, 0.8);
+        let input_cost = Matrix2::new(1.0, 0.2, 0.2, 0.5);
+        let expected = augmented_lqr_gain::<2, 2, 2, 4>(&plant, &state_cost, &integral_cost, &input_cost);
+        let limits = [OutputLimits::symmetric(100.0).unwrap(); 2];
+        let controller = Lqi::new(&plant, &state_cost, &integral_cost, &input_cost, limits).unwrap();
+        assert!((controller.state_gain() - expected.fixed_columns::<2>(0)).abs().max() < 1e-9);
+        assert!(
+            (controller.integral_gain() - expected.fixed_columns::<2>(2))
+                .abs()
+                .max()
+                < 1e-9
+        );
+    }
+
+    #[test]
+    fn lqi_rejects_invalid_weights() {
+        let limits = [OutputLimits::symmetric(1.0).unwrap()];
+        let one = Matrix1::new(1.0);
+        assert_eq!(
+            Lqi::new(&lag(), &Matrix1::new(f64::NAN), &one, &one, limits),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(
+            Lqi::new(&lag(), &one, &Matrix1::new(f64::INFINITY), &one, limits),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(
+            Lqi::new(&lag(), &one, &one, &Matrix1::new(-1.0), limits),
+            Err(ControlError::InvalidParameter)
+        );
+        let plant = oscillator().discretize(0.05).unwrap();
+        let asymmetric = Matrix2::new(1.0, 0.5, 0.0, 1.0);
+        assert_eq!(
+            Lqi::new(&plant, &asymmetric, &one, &one, limits),
+            Err(ControlError::InvalidParameter)
+        );
+    }
+
+    #[test]
+    fn lqi_reports_an_integrator_the_input_cannot_reach() {
+        // B = 0: the integrated error z never responds to u, so no gain stabilizes it.
+        let plant = DiscreteStateSpace::new(
+            Matrix1::new(0.5),
+            Matrix1::new(0.0),
+            Matrix1::new(1.0),
+            Matrix1::new(0.0),
+            0.1,
+        )
+        .unwrap();
+        let one = Matrix1::new(1.0);
+        let limits = [OutputLimits::symmetric(1.0).unwrap()];
+        assert_eq!(
+            Lqi::new(&plant, &one, &one, &one, limits),
+            Err(ControlError::NotConverged)
+        );
+    }
+
+    #[test]
+    fn block_inverse_pivots_past_a_zero_diagonal() {
+        // [[0, 2], [1, 0]] in 1 x 1 blocks: the first pivot is zero, so a row swap is needed.
+        let matrix = Augmented::<f64, 1, 1> {
+            top_left: Matrix1::new(0.0),
+            top_right: Matrix1::new(2.0),
+            bottom_left: Matrix1::new(1.0),
+            bottom_right: Matrix1::new(0.0),
+        };
+        let inverse = matrix.inverse().unwrap();
+        assert_eq!(inverse.top_left, Matrix1::new(0.0));
+        assert_eq!(inverse.top_right, Matrix1::new(1.0));
+        assert_eq!(inverse.bottom_left, Matrix1::new(0.5));
+        assert_eq!(inverse.bottom_right, Matrix1::new(0.0));
+    }
+
+    #[test]
+    fn block_inverse_matches_the_dense_inverse() {
+        let dense = nalgebra::Matrix5::new(
+            0.0, 1.0, 2.0, 0.5, -1.0, //
+            3.0, 0.0, 1.0, 0.0, 2.0, //
+            1.0, -2.0, 0.0, 4.0, 0.0, //
+            0.0, 1.0, 1.0, 1.0, 1.0, //
+            2.0, 0.0, -1.0, 0.0, 3.0,
+        );
+        let blocks = Augmented::<f64, 3, 2> {
+            top_left: dense.fixed_view::<3, 3>(0, 0).into_owned(),
+            top_right: dense.fixed_view::<3, 2>(0, 3).into_owned(),
+            bottom_left: dense.fixed_view::<2, 3>(3, 0).into_owned(),
+            bottom_right: dense.fixed_view::<2, 2>(3, 3).into_owned(),
+        };
+        let expected = dense.try_inverse().unwrap();
+        let inverse = blocks.inverse().unwrap();
+        assert!((inverse.top_left - expected.fixed_view::<3, 3>(0, 0)).abs().max() < 1e-12);
+        assert!((inverse.top_right - expected.fixed_view::<3, 2>(0, 3)).abs().max() < 1e-12);
+        assert!((inverse.bottom_left - expected.fixed_view::<2, 3>(3, 0)).abs().max() < 1e-12);
+        assert!((inverse.bottom_right - expected.fixed_view::<2, 2>(3, 3)).abs().max() < 1e-12);
+        let product = blocks.product(&inverse);
+        assert!((product.top_left - Matrix3::identity()).abs().max() < 1e-12);
+        assert!(product.top_right.abs().max() < 1e-12);
+    }
+
+    #[test]
+    fn block_inverse_reports_a_singular_matrix() {
+        let singular = Augmented::<f64, 1, 1> {
+            top_left: Matrix1::new(1.0),
+            top_right: Matrix1::new(2.0),
+            bottom_left: Matrix1::new(2.0),
+            bottom_right: Matrix1::new(4.0),
+        };
+        assert_eq!(singular.inverse(), None);
     }
 
     #[test]
