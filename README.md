@@ -2,12 +2,12 @@
 
 Feedback control in Rust, written the way the math is written.
 
-> **Status:** 0.5, tiers 1 to 3. Tier 1: the `Controller` trait, a PID controller (anti-windup,
+> **Status:** 0.6, tiers 1 to 3. Tier 1: the `Controller` trait, a PID controller (anti-windup,
 > derivative filter, output and rate limits, bumpless transfer), cascaded loops with saturation
 > feedback, feedforward, gain scheduling, and lead-lag and notch compensators. Tier 2: discrete
 > state-space models, the discrete Riccati equation, LQR and LQI state feedback, and pole
-> placement. Tier 3: geometric attitude and pose control on SO(3) and SE(3), sliding mode
-> control, INDI and control allocation. Canonical plants and step-response metrics check a loop.
+> placement. Tier 3: geometric attitude, pose and translational control on SO(3) and SE(3), with
+> pointing references for thrust vectoring, sliding mode control, INDI and control allocation. Canonical plants and step-response metrics check a loop.
 > Gains, limits and configs serialize with the `serde` feature. The crate builds for desktop and
 > bare-metal targets. The `Controller` trait is frozen for 1.0; the rest of the API may change
 > between minor versions before 1.0. See the [roadmap](#roadmap) for what comes next.
@@ -24,8 +24,8 @@ It is the control half of an open GNC stack, and the companion to [`estimate`](h
 
 ```toml
 [dependencies]
-regulate = "0.5"
-# On a microcontroller: regulate = { version = "0.5", default-features = false }
+regulate = "0.6"
+# On a microcontroller: regulate = { version = "0.6", default-features = false }
 ```
 
 ```rust
@@ -148,7 +148,7 @@ Controllers arrive in three tiers. Tier 1 is what most embedded loops need; tier
 
 | Building block               | Details                                                                       |
 | ---------------------------- | ----------------------------------------------------------------------------- |
-| Geometric control            | Attitude and pose tracking on SO(3) and SE(3), sharing `estimate`'s Lie group conventions |
+| Geometric control            | Attitude, pose and translational tracking on SO(3) and SE(3), and pointing references that compose thrust-vectored control, sharing `estimate`'s Lie group conventions |
 | Sliding mode control (SMC)   | Finite-time convergence to a sliding surface, with a boundary layer against chattering |
 | INDI                         | Incremental nonlinear dynamic inversion from measured acceleration           |
 | Control allocation           | Virtual command to actuators: pseudo-inverse, redistribution, weighted least squares, with limits |

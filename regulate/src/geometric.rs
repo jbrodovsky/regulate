@@ -23,6 +23,17 @@
 //! static, so the controllers keep no state and `reset` does nothing. nalgebra implements
 //! `RealField` for floats only with `std` or `libm`, so this module needs one of them.
 //!
+//! The blocks:
+//!
+//! - [`AttitudeController`]: the body torque that tracks an attitude reference.
+//! - [`PoseController`]: a body-frame force and torque for a fully actuated body.
+//! - [`TranslationController`]: the world-frame force that drives a mass along a position
+//!   reference.
+//! - [`PointingFrame`]: an attitude reference that points one body axis along a vector, with
+//!   its rate and acceleration. With the two above, it composes thrust-vectored control (a
+//!   multirotor, a gimballed rocket); the vehicle loop itself lives in the `quadrotor_circle`
+//!   example, not in the library.
+//!
 //! # Examples
 //!
 //! A half-turn slew of a spacecraft back to its reference attitude:
@@ -53,7 +64,7 @@
 //! # Ok::<(), ControlError>(())
 //! ```
 
-use nalgebra::{Cholesky, Matrix3, RealField, UnitQuaternion, Vector3};
+use nalgebra::{Cholesky, Matrix3, RealField, Rotation3, UnitQuaternion, Vector3};
 
 use crate::linear::{check_finite, check_symmetric};
 use crate::{ControlError, Controller, OutputLimits, Real};
@@ -440,6 +451,344 @@ impl<T: Real + RealField> Controller for AttitudeController<T> {
     fn reset(&mut self) {}
 }
 
+/// A world-frame vector $w$ and its first two time derivatives $\dot{w}$ and $\ddot{w}$.
+///
+/// The input of a [`PointingFrame`]: a direction to point along, or a heading, whose derivatives
+/// carry the rate and acceleration feedforward into the attitude reference.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector3;
+/// use regulate::geometric::VectorDerivatives;
+///
+/// let north = VectorDerivatives::constant(Vector3::new(1.0_f64, 0.0, 0.0));
+/// assert_eq!(north.rate.norm(), 0.0);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct VectorDerivatives<T: Real + RealField> {
+    /// The vector $w$ in the world frame.
+    pub value: Vector3<T>,
+    /// Its rate $\dot{w}$, per second.
+    pub rate: Vector3<T>,
+    /// Its acceleration $\ddot{w}$, per second squared.
+    pub acceleration: Vector3<T>,
+}
+
+impl<T: Real + RealField> VectorDerivatives<T> {
+    /// Creates a constant vector, with zero rate and acceleration.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - The vector $w$.
+    ///
+    /// # Returns
+    ///
+    /// The vector with $\dot{w} = \ddot{w} = 0$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector3;
+    /// use regulate::geometric::VectorDerivatives;
+    ///
+    /// let up = VectorDerivatives::constant(Vector3::new(0.0, 0.0, 1.0_f64));
+    /// assert_eq!(up.acceleration.norm(), 0.0);
+    /// ```
+    pub fn constant(value: Vector3<T>) -> Self {
+        Self {
+            value,
+            rate: Vector3::zeros(),
+            acceleration: Vector3::zeros(),
+        }
+    }
+}
+
+/// Returns $\sqrt{\epsilon}$ for the scalar type: the tolerance below which two directions count
+/// as parallel. It guards a numerical blow-up, so it scales with the precision.
+fn direction_tolerance<T: Real + RealField>() -> T {
+    Real::sqrt(T::default_epsilon())
+}
+
+/// Returns $10^{-3}$: how far from perpendicular, as $\lvert a \cdot c \rvert$ of unit axes, a pair
+/// of mounting axes may be. It checks the input data, not rounding, so it is the same in `f32`
+/// and `f64`: axes written to three decimals pass, and a pair meant to be perpendicular but
+/// wrong by more than about 0.06° does not.
+fn perpendicular_tolerance<T: Real + RealField>() -> T {
+    nalgebra::convert(1e-3)
+}
+
+/// Returns the unit vector $u = w / \lVert w \rVert$ and its first two time derivatives.
+///
+/// ```math
+/// \dot{u} = \frac{\dot{w} - u (u \cdot \dot{w})}{n}, \qquad
+/// \ddot{u} = \frac{\ddot{w} - u (u \cdot \ddot{w}) - 2 (u \cdot \dot{w}) \dot{u}}{n}
+///   - u \lVert \dot{u} \rVert^2, \qquad n = \lVert w \rVert
+/// ```
+fn normalized<T: Real + RealField>(vector: &VectorDerivatives<T>) -> Result<VectorDerivatives<T>, ControlError> {
+    let norm = vector.value.norm();
+    if !Real::is_finite(norm) {
+        return Err(ControlError::NonFinite);
+    }
+    if norm <= T::ZERO {
+        return Err(ControlError::InvalidParameter);
+    }
+    let direction = vector.value / norm;
+    let rate_along = direction.dot(&vector.rate);
+    let rate = (vector.rate - direction * rate_along) / norm;
+    let acceleration_along = direction.dot(&vector.acceleration);
+    let acceleration = (vector.acceleration - direction * acceleration_along - rate * (rate_along + rate_along)) / norm
+        - direction * rate.norm_squared();
+    Ok(VectorDerivatives {
+        value: direction,
+        rate,
+        acceleration,
+    })
+}
+
+/// Returns $a \times b$ and its first two time derivatives, by the product rule.
+///
+/// ```math
+/// \frac{d}{dt}(a \times b) = \dot{a} \times b + a \times \dot{b}, \qquad
+/// \frac{d^2}{dt^2}(a \times b) = \ddot{a} \times b + 2 \dot{a} \times \dot{b} + a \times \ddot{b}
+/// ```
+fn cross<T: Real + RealField>(left: &VectorDerivatives<T>, right: &VectorDerivatives<T>) -> VectorDerivatives<T> {
+    let mixed = left.rate.cross(&right.rate);
+    VectorDerivatives {
+        value: left.value.cross(&right.value),
+        rate: left.rate.cross(&right.value) + left.value.cross(&right.rate),
+        acceleration: left.acceleration.cross(&right.value) + mixed + mixed + left.value.cross(&right.acceleration),
+    }
+}
+
+/// Returns $(A - A^\top)^\vee / 2$, the vector of the skew-symmetric part of a matrix.
+fn skew_vee<T: Real + RealField>(matrix: &Matrix3<T>) -> Vector3<T> {
+    vee(&((matrix - matrix.transpose()) * T::HALF))
+}
+
+/// Builds attitude references that point one body axis along a world-frame vector.
+///
+/// The pointing axis $a$ is aligned with a vector $v$, and the heading axis $c$ (perpendicular to
+/// $a$) turned as close as it can get to a heading vector $h$. In the canonical frame, with the
+/// pointing axis along $e_3$ and the heading axis along $e_1$:
+///
+/// ```math
+/// b_3 = \frac{v}{\lVert v \rVert}, \quad
+/// b_2 = \frac{b_3 \times h}{\lVert b_3 \times h \rVert}, \quad
+/// b_1 = b_2 \times b_3, \qquad
+/// R_c = \begin{bmatrix} b_1 & b_2 & b_3 \end{bmatrix}
+/// ```
+///
+/// and the body rate and acceleration of that frame, differentiated exactly from $\dot{v}$,
+/// $\ddot{v}$, $\dot{h}$ and $\ddot{h}$:
+///
+/// ```math
+/// \hat{\Omega}_c = R_c^\top \dot{R}_c, \qquad
+/// \hat{\dot{\Omega}}_c = R_c^\top \ddot{R}_c - \hat{\Omega}_c^2
+/// ```
+///
+/// The mounting $M = [c,\ a \times c,\ a]$ carries it onto the chosen axes:
+/// $R_d = R_c M^\top$, $\Omega_d = M \Omega_c$, $\dot{\Omega}_d = M \dot{\Omega}_c$, so
+/// $R_d a = b_3$ and $R_d c = b_1$.
+///
+/// It points a thrust axis along a commanded force (multirotors, gimballed rockets: the force from
+/// a [`TranslationController`]), or an antenna or camera boresight at a target. The result feeds
+/// an [`AttitudeController`]. The vectors' derivatives are taken as given: for exact feedforward
+/// they must be the derivatives of the vector actually passed.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector3;
+/// use regulate::geometric::{PointingFrame, VectorDerivatives};
+/// use regulate::ControlError;
+///
+/// // Point body +z along a force tilted toward +x, heading north (+x).
+/// let frame = PointingFrame::new(Vector3::z(), Vector3::x())?;
+/// let force = VectorDerivatives::constant(Vector3::new(3.0, 0.0, 4.0));
+/// let reference = frame.reference(&force, &VectorDerivatives::constant(Vector3::x()))?;
+/// assert!((reference.attitude * Vector3::z() - Vector3::new(0.6, 0.0, 0.8)).norm() < 1e-12);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointingFrame<T: Real + RealField> {
+    /// $M = [c,\ a \times c,\ a]$: the body frame's axes in the canonical frame's columns.
+    mounting: Matrix3<T>,
+}
+
+impl<T: Real + RealField> PointingFrame<T> {
+    /// Creates a pointing frame from the body axis to point and the body axis to head.
+    ///
+    /// Both axes are normalized, and the heading axis is made exactly perpendicular to the
+    /// pointing axis, so a slightly imprecise pair (from a configuration file, say) is accepted:
+    /// axes written to three decimals are close enough.
+    ///
+    /// # Arguments
+    ///
+    /// * `pointing_axis` - The body-frame axis $a$ to point along the vector, for example $+z$
+    ///   for a multirotor with $z$ up, or $-z$ in a forward-right-down body frame.
+    /// * `heading_axis` - The body-frame axis $c$ to turn toward the heading, perpendicular to
+    ///   $a$, for example $+x$ (forward).
+    ///
+    /// # Returns
+    ///
+    /// The frame.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an axis contains a NaN or $\pm\infty$ or its norm
+    /// overflows, and [`ControlError::InvalidParameter`] if an axis is zero or the two are more
+    /// than $10^{-3}$ from perpendicular ($\lvert a \cdot c \rvert > 10^{-3}$ once normalized).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector3;
+    /// use regulate::geometric::PointingFrame;
+    /// use regulate::ControlError;
+    ///
+    /// assert!(PointingFrame::new(Vector3::new(0.0, 0.0, -1.0_f64), Vector3::x()).is_ok());
+    /// assert_eq!(PointingFrame::<f64>::new(Vector3::z(), Vector3::z()), Err(ControlError::InvalidParameter));
+    /// ```
+    pub fn new(pointing_axis: Vector3<T>, heading_axis: Vector3<T>) -> Result<Self, ControlError> {
+        check_finite(&pointing_axis)?;
+        check_finite(&heading_axis)?;
+        let pointing = normalized(&VectorDerivatives::constant(pointing_axis))?.value;
+        let heading = normalized(&VectorDerivatives::constant(heading_axis))?.value;
+        let alignment = pointing.dot(&heading);
+        if Real::abs(alignment) > perpendicular_tolerance() {
+            return Err(ControlError::InvalidParameter);
+        }
+        let heading = normalized(&VectorDerivatives::constant(heading - pointing * alignment))?.value;
+        Ok(Self {
+            mounting: Matrix3::from_columns(&[heading, pointing.cross(&heading), pointing]),
+        })
+    }
+
+    /// Returns the body axis that points along the vector.
+    ///
+    /// # Returns
+    ///
+    /// The unit pointing axis $a$, in the body frame.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector3;
+    /// use regulate::geometric::PointingFrame;
+    /// use regulate::ControlError;
+    ///
+    /// let frame = PointingFrame::new(Vector3::new(0.0, 0.0, 2.0_f64), Vector3::x())?;
+    /// assert_eq!(frame.pointing_axis(), Vector3::z());
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn pointing_axis(&self) -> Vector3<T> {
+        self.mounting.column(2).into_owned()
+    }
+
+    /// Returns the body axis that turns toward the heading.
+    ///
+    /// # Returns
+    ///
+    /// The unit heading axis $c$, in the body frame, perpendicular to the pointing axis.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector3;
+    /// use regulate::geometric::PointingFrame;
+    /// use regulate::ControlError;
+    ///
+    /// let frame = PointingFrame::new(Vector3::z(), Vector3::new(3.0_f64, 0.0, 0.0))?;
+    /// assert_eq!(frame.heading_axis(), Vector3::x());
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn heading_axis(&self) -> Vector3<T> {
+        self.mounting.column(0).into_owned()
+    }
+
+    /// Builds the attitude reference that points the pointing axis along a vector.
+    ///
+    /// # Arguments
+    ///
+    /// * `pointing` - The world-frame vector $v$ to point along, with $\dot{v}$ and $\ddot{v}$.
+    ///   Only its direction matters.
+    /// * `heading` - The world-frame heading $h$, with $\dot{h}$ and $\ddot{h}$. Only its
+    ///   component perpendicular to $v$ matters.
+    ///
+    /// # Returns
+    ///
+    /// The reference $(R_d, \Omega_d, \dot{\Omega}_d)$, with body-frame rates.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input or the result contains a NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if $v$ is zero or $h$ is parallel to $v$: within
+    /// $\lVert b_3 \times h \rVert \le \sqrt{\epsilon} \lVert h \rVert$, where the heading
+    /// stops defining a frame and the rates blow up.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector3;
+    /// use regulate::geometric::{PointingFrame, VectorDerivatives};
+    /// use regulate::ControlError;
+    ///
+    /// let frame = PointingFrame::new(Vector3::z(), Vector3::x())?;
+    /// // A vector swinging about z at 1 rad/s: the reference spins at 1 rad/s about the pointing axis.
+    /// let pointing = VectorDerivatives::constant(Vector3::new(0.0, 0.0, 1.0));
+    /// let heading = VectorDerivatives {
+    ///     value: Vector3::new(1.0, 0.0, 0.0),
+    ///     rate: Vector3::new(0.0, 1.0, 0.0),
+    ///     acceleration: Vector3::new(-1.0, 0.0, 0.0),
+    /// };
+    /// let reference = frame.reference(&pointing, &heading)?;
+    /// assert!((reference.angular_velocity - Vector3::z()).norm() < 1e-12);
+    /// assert!(reference.angular_acceleration.norm() < 1e-12);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn reference(
+        &self,
+        pointing: &VectorDerivatives<T>,
+        heading: &VectorDerivatives<T>,
+    ) -> Result<AttitudeReference<T>, ControlError> {
+        for vector in [pointing, heading] {
+            check_finite(&vector.value)?;
+            check_finite(&vector.rate)?;
+            check_finite(&vector.acceleration)?;
+        }
+        let third = normalized(pointing)?;
+        let perpendicular = cross(&third, heading);
+        if perpendicular.value.norm() <= direction_tolerance::<T>() * heading.value.norm() {
+            return Err(ControlError::InvalidParameter);
+        }
+        let second = normalized(&perpendicular)?;
+        let first = cross(&second, &third);
+        let canonical = Matrix3::from_columns(&[first.value, second.value, third.value]);
+        let canonical_rate = Matrix3::from_columns(&[first.rate, second.rate, third.rate]);
+        let canonical_acceleration =
+            Matrix3::from_columns(&[first.acceleration, second.acceleration, third.acceleration]);
+        // R_c^T Ṙ_c = Ω^ and R_c^T R̈_c = Ω̇^ + Ω^², whose Ω^² part is symmetric.
+        let angular_velocity = self.mounting * skew_vee(&(canonical.transpose() * canonical_rate));
+        let angular_acceleration = self.mounting * skew_vee(&(canonical.transpose() * canonical_acceleration));
+        let attitude = UnitQuaternion::new_normalize(
+            UnitQuaternion::from_rotation_matrix(&Rotation3::from_matrix_unchecked(
+                canonical * self.mounting.transpose(),
+            ))
+            .into_inner(),
+        );
+        check_attitude(&attitude)?;
+        check_finite(&angular_velocity)?;
+        check_finite(&angular_acceleration)?;
+        Ok(AttitudeReference {
+            attitude,
+            angular_velocity,
+            angular_acceleration,
+        })
+    }
+}
+
 /// The measured pose and velocities of a rigid body.
 ///
 /// # Examples
@@ -521,7 +870,9 @@ impl<T: Real + RealField> PoseReference<T> {
     }
 }
 
-/// The translational gains of a [`PoseController`]: $k_x$ on position and $k_v$ on velocity.
+/// The translational gains: $k_x$ on position and $k_v$ on velocity.
+///
+/// A [`TranslationController`] and a [`PoseController`] both use them.
 ///
 /// For a mass $m$, $k_x = m \omega_n^2$ and $k_v = 2 \zeta m \omega_n$ set the natural frequency
 /// $\omega_n$ and damping $\zeta$ of each axis exactly, since the translational error dynamics
@@ -543,6 +894,302 @@ pub struct PositionGains<T: Real> {
     pub position: T,
     /// The velocity gain $k_v > 0$, in N·s/m.
     pub velocity: T,
+}
+
+/// A reference translational trajectory: position, velocity and acceleration in the world frame.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector3;
+/// use regulate::geometric::TranslationReference;
+///
+/// let hover = TranslationReference::constant(Vector3::new(0.0, 0.0, 10.0_f64));
+/// assert_eq!(hover.velocity.norm(), 0.0);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TranslationReference<T: Real + RealField> {
+    /// The reference position $x_d$ in the world frame, in m.
+    pub position: Vector3<T>,
+    /// The reference velocity $\dot{x}_d$ in the world frame, in m/s.
+    pub velocity: Vector3<T>,
+    /// The reference acceleration $\ddot{x}_d$ in the world frame, in m/s².
+    pub acceleration: Vector3<T>,
+}
+
+impl<T: Real + RealField> TranslationReference<T> {
+    /// Creates a constant reference position, with zero velocity and acceleration.
+    ///
+    /// # Arguments
+    ///
+    /// * `position` - The reference position $x_d$, in m.
+    ///
+    /// # Returns
+    ///
+    /// The reference.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector3;
+    /// use regulate::geometric::TranslationReference;
+    ///
+    /// let target = TranslationReference::constant(Vector3::new(1.0_f64, 0.0, 0.0));
+    /// assert_eq!(target.acceleration.norm(), 0.0);
+    /// ```
+    pub fn constant(position: Vector3<T>) -> Self {
+        Self {
+            position,
+            velocity: Vector3::zeros(),
+            acceleration: Vector3::zeros(),
+        }
+    }
+}
+
+/// The measured position and velocity of a body in the world frame.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector3;
+/// use regulate::geometric::TranslationState;
+///
+/// let at_rest = TranslationState { position: Vector3::new(1.0, 2.0, 3.0_f64), velocity: Vector3::zeros() };
+/// assert_eq!(at_rest.position.y, 2.0);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TranslationState<T: Real + RealField> {
+    /// The position $x$ in the world frame, in m.
+    pub position: Vector3<T>,
+    /// The velocity $v = \dot{x}$ in the world frame, in m/s.
+    pub velocity: Vector3<T>,
+}
+
+/// Returns the unsaturated world-frame force that drives a mass along a reference trajectory.
+///
+/// ```math
+/// F = m (\ddot{x}_d - g) - k_x (x - x_d) - k_v (v - \dot{x}_d)
+/// ```
+fn translational_force<T: Real + RealField>(
+    gains: &PositionGains<T>,
+    mass: T,
+    gravity: &Vector3<T>,
+    reference: &TranslationReference<T>,
+    state: &TranslationState<T>,
+) -> Result<Vector3<T>, ControlError> {
+    check_finite(&reference.position)?;
+    check_finite(&reference.velocity)?;
+    check_finite(&reference.acceleration)?;
+    check_finite(&state.position)?;
+    check_finite(&state.velocity)?;
+    let position_error = state.position - reference.position;
+    let velocity_error = state.velocity - reference.velocity;
+    let force =
+        (reference.acceleration - gravity) * mass - position_error * gains.position - velocity_error * gains.velocity;
+    check_finite(&force)?;
+    Ok(force)
+}
+
+/// Translational tracking of a point mass $m$, returning the world-frame force to apply.
+///
+/// The dynamics are $m \ddot{x} = F + m g$, with $g$ the gravitational acceleration in the world
+/// frame. The force cancels gravity, feeds the reference acceleration forward and closes a PD
+/// loop, and is saturated per world axis:
+///
+/// ```math
+/// e_x = x - x_d, \quad e_v = v - \dot{x}_d, \qquad
+/// F = \operatorname{sat}\left( m (\ddot{x}_d - g) - k_x e_x - k_v e_v \right)
+/// ```
+///
+/// Unsaturated, each axis of the error obeys $m \ddot{e}_x + k_v \dot{e}_x + k_x e_x = 0$. It is
+/// the outer loop of pose control: a fully actuated body rotates $F$ into its body frame (as
+/// [`PoseController`] does), and a body that thrusts along one axis points that axis along $F$
+/// with a [`PointingFrame`].
+/// The law is static, so it keeps no state and `reset` does nothing.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::Vector3;
+/// use regulate::geometric::{PositionGains, TranslationController, TranslationReference, TranslationState};
+/// use regulate::{ControlError, Controller, OutputLimits};
+///
+/// let gains = PositionGains { position: 2.0, velocity: 4.0 };
+/// let gravity = Vector3::new(0.0, 0.0, -9.81);
+/// let mut controller = TranslationController::new(gains, 2.0, gravity, [OutputLimits::symmetric(50.0)?; 3])?;
+/// // On the reference, the force only holds the 2 kg body up against gravity.
+/// let reference = TranslationReference::constant(Vector3::new(0.0, 0.0, 5.0));
+/// let state = TranslationState { position: Vector3::new(0.0, 0.0, 5.0), velocity: Vector3::zeros() };
+/// let force = controller.update(&reference, &state, 0.01)?;
+/// assert!((force - Vector3::new(0.0, 0.0, 19.62)).norm() < 1e-12);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TranslationController<T: Real + RealField> {
+    gains: PositionGains<T>,
+    mass: T,
+    gravity: Vector3<T>,
+    limits: [OutputLimits<T>; 3],
+}
+
+impl<T: Real + RealField> TranslationController<T> {
+    /// Creates a translational controller.
+    ///
+    /// # Arguments
+    ///
+    /// * `gains` - The gains $k_x$ and $k_v$.
+    /// * `mass` - The mass $m$, in kg.
+    /// * `gravity` - The gravitational acceleration $g$ in the world frame, in m/s², for
+    ///   example $(0, 0, -9.81)$ with $z$ up. Zero in orbit or for a body that floats.
+    /// * `limits` - The force limits along each world axis, in N.
+    ///
+    /// # Returns
+    ///
+    /// The controller.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if a gain, the mass or gravity is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if a gain or the mass is not positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::Vector3;
+    /// use regulate::geometric::{PositionGains, TranslationController};
+    /// use regulate::{ControlError, OutputLimits};
+    ///
+    /// let gains = PositionGains { position: 2.0, velocity: -4.0 };
+    /// assert_eq!(
+    ///     TranslationController::new(gains, 1.0, Vector3::zeros(), [OutputLimits::symmetric(10.0)?; 3]),
+    ///     Err(ControlError::InvalidParameter)
+    /// );
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn new(
+        gains: PositionGains<T>,
+        mass: T,
+        gravity: Vector3<T>,
+        limits: [OutputLimits<T>; 3],
+    ) -> Result<Self, ControlError> {
+        check_positive(gains.position)?;
+        check_positive(gains.velocity)?;
+        check_positive(mass)?;
+        check_finite(&gravity)?;
+        Ok(Self {
+            gains,
+            mass,
+            gravity,
+            limits,
+        })
+    }
+
+    /// Returns the gains.
+    ///
+    /// # Returns
+    ///
+    /// $k_x$ and $k_v$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Vector3;
+    /// # use regulate::geometric::{PositionGains, TranslationController};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// let gains = PositionGains { position: 2.0, velocity: 4.0 };
+    /// let controller = TranslationController::new(gains, 1.0, Vector3::zeros(), [OutputLimits::symmetric(10.0)?; 3])?;
+    /// assert_eq!(controller.gains(), &gains);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn gains(&self) -> &PositionGains<T> {
+        &self.gains
+    }
+
+    /// Returns the mass $m$.
+    ///
+    /// # Returns
+    ///
+    /// $m$, in kg.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Vector3;
+    /// # use regulate::geometric::{PositionGains, TranslationController};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// # let gains = PositionGains { position: 2.0, velocity: 4.0 };
+    /// let controller = TranslationController::new(gains, 1.5, Vector3::zeros(), [OutputLimits::symmetric(10.0)?; 3])?;
+    /// assert_eq!(controller.mass(), 1.5);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn mass(&self) -> T {
+        self.mass
+    }
+
+    /// Returns the gravitational acceleration $g$ in the world frame.
+    ///
+    /// # Returns
+    ///
+    /// $g$, in m/s².
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Vector3;
+    /// # use regulate::geometric::{PositionGains, TranslationController};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// # let gains = PositionGains { position: 2.0, velocity: 4.0 };
+    /// let gravity = Vector3::new(0.0, 0.0, -9.81);
+    /// let controller = TranslationController::new(gains, 1.0, gravity, [OutputLimits::symmetric(10.0)?; 3])?;
+    /// assert_eq!(controller.gravity(), &gravity);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn gravity(&self) -> &Vector3<T> {
+        &self.gravity
+    }
+
+    /// Returns the force limits along each world axis.
+    ///
+    /// # Returns
+    ///
+    /// The limits on $F_x$, $F_y$ and $F_z$, in N.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Vector3;
+    /// # use regulate::geometric::{PositionGains, TranslationController};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// # let gains = PositionGains { position: 2.0, velocity: 4.0 };
+    /// let controller = TranslationController::new(gains, 1.0, Vector3::zeros(), [OutputLimits::symmetric(10.0)?; 3])?;
+    /// assert!(controller.limits().iter().all(|limits| limits.upper() == 10.0));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn limits(&self) -> &[OutputLimits<T>; 3] {
+        &self.limits
+    }
+}
+
+impl<T: Real + RealField> Controller for TranslationController<T> {
+    type Scalar = T;
+    type Setpoint = TranslationReference<T>;
+    type Measurement = TranslationState<T>;
+    type Output = Vector3<T>;
+
+    fn update(
+        &mut self,
+        setpoint: &TranslationReference<T>,
+        measurement: &TranslationState<T>,
+        time_step: T,
+    ) -> Result<Vector3<T>, ControlError> {
+        check_time_step(time_step)?;
+        let force = translational_force(&self.gains, self.mass, &self.gravity, setpoint, measurement)?;
+        Ok(saturate(&force, &self.limits))
+    }
+
+    fn reset(&mut self) {}
 }
 
 /// A body-frame force and torque.
@@ -583,7 +1230,9 @@ pub struct Wrench<T: Real + RealField> {
 /// whatever the attitude, so it converges exponentially; the attitude converges as in
 /// [`AttitudeController`]. A vehicle that can only thrust along one body axis, such as a
 /// multirotor, needs the reference attitude chosen from the desired force, which this
-/// controller does not do.
+/// controller does not do: compose a [`TranslationController`], a [`PointingFrame`] and an
+/// [`AttitudeController`] instead, as the tier 3 guide's *Composing thrust-vectored control*
+/// section and the `quadrotor_circle` example do.
 ///
 /// # Examples
 ///
@@ -788,17 +1437,23 @@ impl<T: Real + RealField> Controller for PoseController<T> {
         time_step: T,
     ) -> Result<Wrench<T>, ControlError> {
         check_time_step(time_step)?;
-        check_finite(&setpoint.position)?;
-        check_finite(&setpoint.velocity)?;
-        check_finite(&setpoint.acceleration)?;
-        check_finite(&measurement.position)?;
-        check_finite(&measurement.velocity)?;
+        let translation_reference = TranslationReference {
+            position: setpoint.position,
+            velocity: setpoint.velocity,
+            acceleration: setpoint.acceleration,
+        };
+        let translation_state = TranslationState {
+            position: measurement.position,
+            velocity: measurement.velocity,
+        };
+        let world_force = translational_force(
+            &self.gains,
+            self.mass,
+            &self.gravity,
+            &translation_reference,
+            &translation_state,
+        )?;
         let torque = self.attitude.torque(&setpoint.attitude, &measurement.attitude)?;
-        let position_error = measurement.position - setpoint.position;
-        let velocity_error = measurement.velocity - setpoint.velocity;
-        let world_force = (setpoint.acceleration - self.gravity) * self.mass
-            - position_error * self.gains.position
-            - velocity_error * self.gains.velocity;
         let body_force = measurement.attitude.attitude.inverse_transform_vector(&world_force);
         check_finite(&body_force)?;
         Ok(Wrench {
@@ -1089,6 +1744,145 @@ mod tests {
         );
     }
 
+    fn translation_controller(limit: f64) -> TranslationController<f64> {
+        // m = 2 kg, ω_n = 2 rad/s, ζ = 0.7: k_x = m ω_n², k_v = 2 ζ m ω_n.
+        let gains = PositionGains {
+            position: 8.0,
+            velocity: 5.6,
+        };
+        let limits = [OutputLimits::symmetric(limit).unwrap(); 3];
+        TranslationController::new(gains, 2.0, Vector3::new(0.0, 0.0, -9.81), limits).unwrap()
+    }
+
+    #[test]
+    fn translation_error_follows_the_designed_second_order_response() {
+        let mut translation = translation_controller(1e3);
+        let (mass, natural_frequency, damping) = (2.0, 2.0, 0.7);
+        let gravity = Vector3::new(0.0, 0.0, -9.81);
+        let target = Vector3::new(3.0, -1.0, 10.0);
+        let initial_error = Vector3::new(1.0, -0.5, 2.0);
+        let reference = TranslationReference::constant(target);
+        let mut state = TranslationState {
+            position: target + initial_error,
+            velocity: Vector3::zeros(),
+        };
+        let time_step = 1e-4;
+        for _ in 0..10_000 {
+            let force = translation.update(&reference, &state, time_step).unwrap();
+            state.velocity += (force / mass + gravity) * time_step;
+            state.position += state.velocity * time_step;
+        }
+        // e(t) = e₀ e^{-ζω_n t} (cos ω_d t + ζ/√(1-ζ²) sin ω_d t) at t = 1 s.
+        let damped = natural_frequency * f64::sqrt(1.0 - damping * damping);
+        let decay = f64::exp(-damping * natural_frequency)
+            * (f64::cos(damped) + damping / f64::sqrt(1.0 - damping * damping) * f64::sin(damped));
+        let error = state.position - target;
+        assert!(
+            (error - initial_error * decay).norm() < 1e-3 * initial_error.norm(),
+            "{error} vs {}",
+            initial_error * decay
+        );
+    }
+
+    #[test]
+    fn translation_saturates_per_world_axis_and_validates() {
+        let mut translation = translation_controller(5.0);
+        let reference = TranslationReference::constant(Vector3::new(100.0, 0.0, 0.0));
+        let state = TranslationState {
+            position: Vector3::zeros(),
+            velocity: Vector3::zeros(),
+        };
+        assert_eq!(
+            translation.update(&reference, &state, 0.01).unwrap(),
+            Vector3::new(5.0, 0.0, 5.0)
+        );
+        let lost = TranslationState {
+            velocity: Vector3::new(f64::NAN, 0.0, 0.0),
+            ..state
+        };
+        assert_eq!(
+            translation.update(&reference, &lost, 0.01),
+            Err(ControlError::NonFinite)
+        );
+        let bad_reference = TranslationReference {
+            acceleration: Vector3::new(0.0, f64::INFINITY, 0.0),
+            ..reference
+        };
+        assert_eq!(
+            translation.update(&bad_reference, &state, 0.01),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(
+            translation.update(&reference, &state, 0.0),
+            Err(ControlError::InvalidParameter)
+        );
+        let gains = *translation.gains();
+        let limits = *translation.limits();
+        assert_eq!(
+            TranslationController::new(gains, 0.0, Vector3::zeros(), limits),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(
+            TranslationController::new(gains, 1.0, Vector3::new(f64::NAN, 0.0, 0.0), limits),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(
+            (
+                translation.mass(),
+                translation.gravity().z,
+                gains.velocity,
+                limits[0].upper()
+            ),
+            (2.0, -9.81, 5.6, 5.0)
+        );
+        translation.reset();
+    }
+
+    #[test]
+    fn pose_force_is_the_rotated_translational_force() {
+        let mut translation = translation_controller(1e3);
+        let attitude = controller(10.0);
+        let mut pose = PoseController::new(
+            *translation.gains(),
+            translation.mass(),
+            *translation.gravity(),
+            *translation.limits(),
+            attitude,
+        )
+        .unwrap();
+        let tilted = UnitQuaternion::from_scaled_axis(Vector3::new(0.4, -0.7, 1.2));
+        let reference = PoseReference {
+            position: Vector3::new(1.0, 2.0, 3.0),
+            velocity: Vector3::new(0.5, 0.0, -0.2),
+            acceleration: Vector3::new(0.1, -0.3, 0.0),
+            attitude: AttitudeReference::constant(UnitQuaternion::identity()),
+        };
+        let state = PoseState {
+            position: Vector3::new(-1.0, 0.5, 2.0),
+            velocity: Vector3::new(0.0, 0.3, 0.1),
+            attitude: AttitudeState {
+                attitude: tilted,
+                angular_velocity: Vector3::zeros(),
+            },
+        };
+        let world_force = translation
+            .update(
+                &TranslationReference {
+                    position: reference.position,
+                    velocity: reference.velocity,
+                    acceleration: reference.acceleration,
+                },
+                &TranslationState {
+                    position: state.position,
+                    velocity: state.velocity,
+                },
+                0.01,
+            )
+            .unwrap();
+        let wrench = pose.update(&reference, &state, 0.01).unwrap();
+        assert!((wrench.force - tilted.inverse_transform_vector(&world_force)).norm() < 1e-12);
+    }
+
     #[test]
     fn works_with_f32() {
         let gains = AttitudeGains {
@@ -1104,5 +1898,200 @@ mod tests {
         };
         let torque = attitude.update(&reference, &state, 0.01).unwrap();
         assert!((torque.y + 0.2_f32.sin()).abs() < 1e-6);
+
+        let frame = PointingFrame::new(Vector3::z(), Vector3::x()).unwrap();
+        let pointing = VectorDerivatives {
+            value: Vector3::new(1.0_f32, 2.0, 9.0),
+            rate: Vector3::new(0.1, -0.2, 0.0),
+            acceleration: Vector3::new(0.0, 0.3, -0.1),
+        };
+        let pointed = frame
+            .reference(&pointing, &VectorDerivatives::constant(Vector3::x()))
+            .unwrap();
+        assert!((pointed.attitude * Vector3::z() - pointing.value.normalize()).norm() < 1e-5);
+        assert!(
+            pointed
+                .angular_velocity
+                .iter()
+                .chain(pointed.angular_acceleration.iter())
+                .all(|entry| entry.is_finite())
+        );
+
+        let gains = PositionGains {
+            position: 2.0_f32,
+            velocity: 4.0,
+        };
+        let mut translation = TranslationController::new(
+            gains,
+            2.0,
+            Vector3::new(0.0, 0.0, -9.81),
+            [OutputLimits::symmetric(100.0).unwrap(); 3],
+        )
+        .unwrap();
+        let reference = TranslationReference::constant(Vector3::zeros());
+        let state = TranslationState {
+            position: Vector3::zeros(),
+            velocity: Vector3::zeros(),
+        };
+        let force = translation.update(&reference, &state, 0.01).unwrap();
+        assert!((force.z - 19.62).abs() < 1e-5);
+    }
+
+    /// A smooth pointing vector and heading, with analytic first and second derivatives.
+    fn smooth_inputs(time: f64) -> (VectorDerivatives<f64>, VectorDerivatives<f64>) {
+        let pointing = VectorDerivatives {
+            value: Vector3::new(f64::cos(time), f64::sin(2.0 * time), 3.0 + 0.5 * time),
+            rate: Vector3::new(-f64::sin(time), 2.0 * f64::cos(2.0 * time), 0.5),
+            acceleration: Vector3::new(-f64::cos(time), -4.0 * f64::sin(2.0 * time), 0.0),
+        };
+        let slow = 0.3 * time;
+        let heading = VectorDerivatives {
+            value: Vector3::new(f64::cos(slow), f64::sin(slow), 0.1),
+            rate: Vector3::new(-0.3 * f64::sin(slow), 0.3 * f64::cos(slow), 0.0),
+            acceleration: Vector3::new(-0.09 * f64::cos(slow), -0.09 * f64::sin(slow), 0.0),
+        };
+        (pointing, heading)
+    }
+
+    fn rotation_matrix(attitude: &UnitQuaternion<f64>) -> Matrix3<f64> {
+        attitude.to_rotation_matrix().into_inner()
+    }
+
+    #[test]
+    fn pointing_frame_aligns_the_axes() {
+        let frame = PointingFrame::new(Vector3::z(), Vector3::x()).unwrap();
+        let pointing = VectorDerivatives::constant(Vector3::new(1.0, 2.0, 5.0));
+        let heading = VectorDerivatives::constant(Vector3::x());
+        let reference = frame.reference(&pointing, &heading).unwrap();
+        let rotation = rotation_matrix(&reference.attitude);
+        let direction = pointing.value.normalize();
+        assert!((rotation * Vector3::z() - direction).norm() < 1e-14);
+        let first = rotation * Vector3::x();
+        assert!(first.dot(&heading.value) > 0.0);
+        assert!(first.dot(&direction).abs() < 1e-14);
+        assert!((rotation * Vector3::y()).dot(&heading.value).abs() < 1e-14);
+        assert_eq!(reference.angular_velocity, Vector3::zeros());
+        assert_eq!(reference.angular_acceleration, Vector3::zeros());
+    }
+
+    #[test]
+    fn pointing_frame_rates_match_finite_differences() {
+        // A mounting that is not the canonical one: pointing along (0, 1, 1), heading along x.
+        let frame = PointingFrame::new(Vector3::new(0.0, 1.0, 1.0), Vector3::x()).unwrap();
+        let reference_at = |time: f64| {
+            let (pointing, heading) = smooth_inputs(time);
+            frame.reference(&pointing, &heading).unwrap()
+        };
+        let (time, step) = (0.7, 1e-4);
+        let reference = reference_at(time);
+        let (before, after) = (reference_at(time - step), reference_at(time + step));
+        // Ω^ = R^T Ṙ, with Ṙ by a central difference; vee of its skew part.
+        let rotation = rotation_matrix(&reference.attitude);
+        let rotation_rate = (rotation_matrix(&after.attitude) - rotation_matrix(&before.attitude)) / (2.0 * step);
+        let body_rate = rotation.transpose() * rotation_rate;
+        let angular_velocity = vee(&((body_rate - body_rate.transpose()) * 0.5));
+        assert!(
+            (reference.angular_velocity - angular_velocity).norm() < 1e-6,
+            "{} vs {angular_velocity}",
+            reference.angular_velocity
+        );
+        let angular_acceleration = (after.angular_velocity - before.angular_velocity) / (2.0 * step);
+        assert!(
+            (reference.angular_acceleration - angular_acceleration).norm() < 1e-5,
+            "{} vs {angular_acceleration}",
+            reference.angular_acceleration
+        );
+        // The pointing axis follows the vector all along the path.
+        let (pointing, _) = smooth_inputs(time);
+        assert!((rotation * frame.pointing_axis() - pointing.value.normalize()).norm() < 1e-14);
+    }
+
+    #[test]
+    fn pointing_frame_follows_a_downward_vector() {
+        let frame = PointingFrame::new(Vector3::z(), Vector3::x()).unwrap();
+        let pointing = VectorDerivatives::constant(Vector3::new(0.3, 0.0, -9.0));
+        let reference = frame
+            .reference(&pointing, &VectorDerivatives::constant(Vector3::x()))
+            .unwrap();
+        assert!((reference.attitude * Vector3::z() - pointing.value.normalize()).norm() < 1e-14);
+        assert!((reference.attitude.as_ref().norm() - 1.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn pointing_frame_with_frd_axes_is_identity_at_ned_hover() {
+        // Forward-right-down body, north-east-down world: thrust points along body -z, and holding
+        // a hover needs a world force along -z (up).
+        let frame = PointingFrame::new(-Vector3::z(), Vector3::x()).unwrap();
+        let reference = frame
+            .reference(
+                &VectorDerivatives::constant(Vector3::new(0.0, 0.0, -14.7)),
+                &VectorDerivatives::constant(Vector3::x()),
+            )
+            .unwrap();
+        assert!(reference.attitude.angle() < 1e-15);
+    }
+
+    #[test]
+    fn pointing_frame_new_validates_axes() {
+        assert_eq!(
+            PointingFrame::<f64>::new(Vector3::zeros(), Vector3::x()),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(
+            PointingFrame::new(Vector3::z(), Vector3::new(f64::NAN, 0.0, 0.0)),
+            Err(ControlError::NonFinite)
+        );
+        assert_eq!(
+            PointingFrame::new(Vector3::z(), Vector3::new(f64::cos(0.5), 0.0, f64::sin(0.5))),
+            Err(ControlError::InvalidParameter)
+        );
+        let frame = PointingFrame::new(Vector3::new(0.0, 0.0, 2.0), Vector3::new(3.0, 0.0, 0.0)).unwrap();
+        assert_eq!(
+            (frame.pointing_axis(), frame.heading_axis()),
+            (Vector3::z(), Vector3::x())
+        );
+        // A heading axis 1e-9 rad from perpendicular is accepted and made exactly perpendicular.
+        let frame = PointingFrame::new(Vector3::z(), Vector3::new(1.0, 0.0, 1e-9)).unwrap();
+        assert_eq!(frame.heading_axis(), Vector3::x());
+        // Axes of a generic mounting written to four decimals, as in a configuration file, are
+        // about 1e-4 from perpendicular: accepted in f64 as in f32.
+        let mounting = UnitQuaternion::from_scaled_axis(Vector3::new(0.3, -0.7, 1.1));
+        let rounded = |axis: Vector3<f64>| axis.map(|entry| (entry * 1e4).round() / 1e4);
+        let (pointing, heading) = (rounded(mounting * Vector3::z()), rounded(mounting * Vector3::x()));
+        assert!(pointing.normalize().dot(&heading.normalize()).abs() > 1e-6);
+        let frame = PointingFrame::new(pointing, heading).unwrap();
+        assert!(frame.pointing_axis().dot(&frame.heading_axis()).abs() < 1e-15);
+        // A pair 0.01 rad from perpendicular is a wrong pair, not a rounded one.
+        assert_eq!(
+            PointingFrame::new(Vector3::z(), Vector3::new(f64::cos(0.01), 0.0, f64::sin(0.01))),
+            Err(ControlError::InvalidParameter)
+        );
+    }
+
+    #[test]
+    fn pointing_frame_rejects_degenerate_vectors() {
+        let frame = PointingFrame::new(Vector3::z(), Vector3::x()).unwrap();
+        let heading = VectorDerivatives::constant(Vector3::x());
+        assert_eq!(
+            frame.reference(&VectorDerivatives::constant(Vector3::zeros()), &heading),
+            Err(ControlError::InvalidParameter)
+        );
+        assert_eq!(
+            frame.reference(&VectorDerivatives::constant(Vector3::new(4.0, 0.0, 0.0)), &heading),
+            Err(ControlError::InvalidParameter)
+        );
+        let nearly_parallel = Vector3::new(1.0, 1e-12, 0.0);
+        assert_eq!(
+            frame.reference(&VectorDerivatives::constant(nearly_parallel), &heading),
+            Err(ControlError::InvalidParameter)
+        );
+        let bad_heading = VectorDerivatives {
+            acceleration: Vector3::new(0.0, f64::NAN, 0.0),
+            ..heading
+        };
+        assert_eq!(
+            frame.reference(&VectorDerivatives::constant(Vector3::z()), &bad_heading),
+            Err(ControlError::NonFinite)
+        );
     }
 }

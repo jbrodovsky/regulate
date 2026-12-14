@@ -6,6 +6,7 @@ repo_name: jbrodovsky/regulate
 edit_uri: edit/main/docs/
 exclude_docs: |
   requirements.txt
+  superpowers/
 
 theme:
   name: material

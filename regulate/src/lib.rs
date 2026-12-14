@@ -6,7 +6,7 @@
 //! a temperature loop are written the same way. The core is `no_std`, allocation-free and
 //! panic-free, so one API runs from a desktop simulation to a flight controller.
 //!
-//! **Status:** 0.5, tiers 1 to 3. Every tier in the README roadmap is in place, from
+//! **Status:** 0.6, tiers 1 to 3. Every tier in the README roadmap is in place, from
 //! [`pid::Pid`] and the [`loops`] structures through state feedback in `linear` to geometric,
 //! sliding mode, INDI and allocation control. MPC comes after 1.0. The [`Controller`] trait is
 //! frozen for 1.0; the rest of the API may change between minor versions before 1.0.
@@ -17,9 +17,9 @@
 //! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling)
 //! - Tier 2: `linear`* (state-space models with zero-order-hold discretization, DARE, LQR, LQI
 //!   and pole placement), `compensator`* (lead-lag, notch)
-//! - Tier 3: `geometric`* (attitude control on SO(3), pose control on SE(3)), [`nonlinear`]
-//!   (sliding mode; INDI*), `allocation`* (pseudo-inverse, redistribution, weighted least
-//!   squares), and [`mpc`] after v1
+//! - Tier 3: `geometric`* (attitude control on SO(3), pose and translational control on SE(3),
+//!   pointing references), [`nonlinear`] (sliding mode; INDI*), `allocation`* (pseudo-inverse,
+//!   redistribution, weighted least squares), and [`mpc`] after v1
 //!
 //! For design and verification: [`plants`] (the [`plants::Plant`] trait for your own models, a
 //! fixed-step RK4 integrator and a few canonical plants) and [`metrics`] (step-response
