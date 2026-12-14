@@ -47,7 +47,10 @@ recorded with them. The rest are notes.
    `generic_const_exprs` stabilizes it can go, but removing a parameter is breaking.
    **Decision: replace it** (James, 2026-12-14) with a constructor that takes the augmented
    weights as separate state and integral blocks ($Q_x$, $Q_z$, cross term zero), which needs
-   no `NA`. Most users want block-diagonal weights anyway.
+   no `NA`. Most users want block-diagonal weights anyway. **Done in 0.5.0:**
+   `Lqi::new(plant, Q_x, Q_z, R, limits)`. The $(N + P)$-sized Riccati equation is still solved,
+   by the same structured doubling as `solve_dare`, on a private matrix type stored as four
+   static blocks with its own pivoted Gauss-Jordan inverse.
 6. **Naming.** `Feedforward::command` computes a value without state, so not `update`; fine.
    `loops::Schedule::evaluate` likewise. `allocation` uses free functions because it is
    stateless and $B$ often changes per step. Note only.
@@ -63,6 +66,4 @@ recorded with them. The rest are notes.
 
 ## Before 1.0
 
-- Implement finding 5.
-- Action 7.
 - The nalgebra 1.0 gate (decision 16, #36).

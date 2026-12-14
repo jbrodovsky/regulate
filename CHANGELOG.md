@@ -16,6 +16,16 @@ minor version bump (0.x) may contain breaking changes.
   (including the geometric gains, references, states and `Wrench`). Validated types deserialize
   through their constructors, so an invalid file is an error. Works on `no_std`.
 
+### Changed
+
+- **Breaking:** `linear::Lqi::new` takes the state weight $Q_x$ ($N \times N$) and the integrator
+  weight $Q_z$ ($P \times P$) as separate arguments, `Lqi::new(plant, Q_x, Q_z, R, limits)`,
+  instead of one $(N + P) \times (N + P)$ weight with an extra const parameter `NA`. Replace
+  `Lqi::new(&plant, &weight, &input_cost, limits)` by passing the diagonal blocks of `weight`; a
+  cross term between state and integrator is no longer expressible.
+- The `Controller` trait is frozen for 1.0 (design.md decision 18): its associated types and
+  required methods will not change.
+
 ## [0.4.0] - 2026-12-13
 
 Tier 3 advanced control: geometric attitude control on SO(3) and pose control on SE(3), sliding

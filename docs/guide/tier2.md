@@ -36,8 +36,14 @@ $u = \operatorname{sat}(-K (x - x_r))$, with one `OutputLimits` per input.
 Pure state feedback leaves a steady-state error under constant disturbances. `linear::Lqi`
 adds an integrator of the output error, $z_{k+1} = z_k + (y_r - C x_k)$, designs LQR on the
 augmented state $[x; z]$, and runs $u = \operatorname{sat}(-K_x x - K_z z)$. The integrator holds
-while any input saturates. Its weight matrix is $(N + P) \times (N + P)$; stable Rust cannot
-write $N + P$ in a type, so `Lqi::new` takes that size as its own const parameter and checks it.
+while any input saturates.
+
+`Lqi::new(plant, Q_x, Q_z, R, limits)` takes the state weight $Q_x$ ($N \times N$) and the
+integrator weight $Q_z$ ($P \times P$) separately, so the cost is
+$\sum_k x_k^\top Q_x x_k + z_k^\top Q_z z_k + u_k^\top R u_k$. A larger $Q_z$ removes a tracking
+error faster at the price of more overshoot. The augmented Riccati equation is solved in blocks,
+so no $(N + P)$-sized type appears in the API. The augmented plant must be stabilizable, which
+also needs no plant zero at $z = 1$; otherwise `Lqi::new` returns `ControlError::NotConverged`.
 
 ## Pole placement
 
