@@ -160,7 +160,6 @@ the two crates are meant to feel like one stack.
     - Rejected: a bundled thrust-vector controller (vehicle-specific), and leaving everything
       to the example (the pointing derivatives are error-prone math that deserves tested
       library code).
-
 21. **Attitude representation is provisional** (James 2026-12-15): `geometric` keeps nalgebra's
     `UnitQuaternion` for attitude, with no attitude trait in regulate for now. A shared embedded
     Lie-groups crate may replace it, and its trait would live in that crate, with regulate
