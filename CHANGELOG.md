@@ -8,6 +8,12 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Documentation
+
+- Each controller in the user guide opens with a short theory section (the problem, the
+  continuous-time law or optimization behind it, and its guarantees) before the details of the
+  implementation.
+
 ## [0.6.0] - 2026-12-14
 
 Thrust-vectored pose control from generic blocks: a translational force law and pointing

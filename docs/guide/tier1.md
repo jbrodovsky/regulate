@@ -22,7 +22,36 @@ function calls; there is no runtime graph and no dynamic dispatch. The
 
 ## PID
 
-`pid::Pid` acts on the tracking error $e_k = r_k - y_k$:
+### Theory
+
+A PID controller builds its command from the tracking error $e(t) = r(t) - y(t)$ in three ways:
+in proportion to the error now, to its accumulated past, and to its rate of change, which
+predicts where it is heading:
+
+$$
+u(t) = k_p e(t) + k_i \int_0^t e(\tau) \, d\tau + k_d \dot{e}(t), \qquad
+C(s) = k_p + \frac{k_i}{s} + k_d s
+$$
+
+- **Proportional.** On its own it leaves a steady-state error against a constant load, because
+  some error is needed to produce the steady command that holds the load.
+- **Integral.** Its pole at $s = 0$ is a model of a constant signal, so a stable loop drives the
+  error to zero against any constant setpoint or disturbance (the internal model principle). It
+  costs phase, and with it overshoot.
+- **Derivative.** It adds damping by opposing fast changes. A pure differentiator has unbounded
+  gain at high frequency and amplifies sensor noise, so it is low-pass filtered in practice:
+  $k_d s / (T_f s + 1)$.
+
+Two practical problems shape every real implementation. A setpoint step makes $\dot{e}$ an
+impulse, the "derivative kick"; differentiating $-y$ instead of $e$ gives the same damping
+without it. And while the actuator saturates the loop is effectively open, but the integrator
+keeps accumulating error. This is windup: once the error changes sign, the integrator has to
+unwind before the output leaves the limit, and the response overshoots. Anti-windup stops or
+bleeds the integrator while the output is saturated.
+
+### In regulate
+
+`pid::Pid` discretizes that law, acting on the tracking error $e_k = r_k - y_k$:
 
 $$
 \begin{aligned}
@@ -73,16 +102,33 @@ through `Pid::builder(gains, limits)`, which validates them together.
 
 ## Feedforward
 
+### Theory
+
 A feedback loop reacts to error after it appears. A model of the plant can supply most of the
-command in advance, leaving feedback to correct what the model misses. `loops::Feedforward`
-computes
+command in advance, leaving feedback to correct what the model misses. This is two-degree-of-
+freedom control: feedback is tuned for disturbances and model error, feedforward for tracking
+the reference. If the plant $P(s)$ were known exactly and invertible, $u_{\text{ff}} = P^{-1}(s)
+\, r$ would make $y = r$ with no error at all. Feedforward sits outside the loop, so it cannot
+destabilize it.
+
+An exact inverse is rarely usable: it is improper for any plant with more poles than zeros, and
+unstable for a non-minimum-phase plant. A low-order approximate inverse captures most of the
+benefit. For a first-order lag $P(s) = K / (\tau s + 1)$:
+
+$$
+u_{\text{ff}} = P^{-1}(s) \, r = \frac{1}{K} r + \frac{\tau}{K} \dot{r}
+$$
+
+### In regulate
+
+`loops::Feedforward` computes
 
 $$
 u_{\text{ff}} = k_r r + k_v \dot{r}
 $$
 
-where $k_r$ inverts the plant's DC gain ($k_r = 1 / K$) and $k_v$ cancels a first-order lag or
-viscous friction while the setpoint moves.
+where $k_r$ inverts the plant's DC gain ($k_r = 1 / K$) and $k_v$ cancels a first-order lag
+($k_v = \tau / K$) or viscous friction while the setpoint moves.
 
 `Pid::update_with_feedforward` adds it **before** saturation:
 
@@ -97,8 +143,19 @@ switch from manual bumpless while feedforward is active.
 
 ## Gain scheduling
 
-A plant whose dynamics change with an operating point, such as airspeed, altitude or load, can
-be tuned at a few points and interpolated between them. `loops::Schedule<T, V, N>` holds $N$
+### Theory
+
+A nonlinear plant $\dot{x} = f(x, u, \sigma)$ whose dynamics change with an operating point
+$\sigma$, such as airspeed, altitude or load, has an equilibrium and a linearization for each
+frozen value of $\sigma$. Gain scheduling designs a linear controller at a few of those points
+and interpolates between them as $\sigma$ moves. Each design inherits the guarantees of linear
+control at its own point, but the scheduled loop is time-varying, and stability at every frozen
+point does not imply stability while $\sigma$ changes. The classical justification (Shamma and
+Athans, 1990) needs $\sigma$ to vary slowly compared with the closed-loop dynamics.
+
+### In regulate
+
+`loops::Schedule<T, V, N>` holds $N$
 strictly increasing breakpoints $\sigma_i$ and $N$ values $v_i$, and interpolates linearly:
 
 $$
@@ -119,6 +176,8 @@ frozen operating point.
 
 ## Cascades
 
+### Theory
+
 A cascade puts one loop inside another: the outer controller's command is the inner
 controller's setpoint. A position loop drives a speed loop, which drives a voltage; an attitude
 loop drives a rate loop, which drives a torque.
@@ -135,8 +194,13 @@ outer loop's, so that the outer loop sees it as a short lag.
 The inner loop is where the actuator saturates, and the outer loop does not see that limit. If
 the outer loop has integral action, it keeps integrating toward an inner setpoint the inner loop
 cannot follow, and overshoots once the inner loop comes out of saturation. Each loop's own
-anti-windup does not help, because the outer loop's own output is not saturated. So the inner
-loop reports its saturation, and the outer loop stops integrating in that direction:
+anti-windup does not help, because the outer loop's own output is not saturated. The remedy is
+for the inner loop to report its saturation, and for the outer loop to stop integrating in that
+direction.
+
+### In regulate
+
+Two traits carry the saturation from the inner loop to the outer one:
 
 - `limits::Saturation` is `Unsaturated`, `Lower` or `Upper`: which limit, if any, held the last
   command. A controller that implements `limits::Saturating` reports it. A rate limit counts
@@ -171,6 +235,32 @@ commands a move while a brake still holds the shaft. With the cascade's saturati
 shaft moves as if the brake had been off. Without it, the shaft overshoots by 92%.
 
 ## Compensators
+
+### Theory
+
+Classical design shapes the open-loop frequency response $L(j\omega) = C(j\omega) P(j\omega)$:
+high gain at low frequency for tracking and disturbance rejection, low gain at high frequency
+for noise and unmodeled dynamics, and enough phase margin where $\lvert L \rvert$ crosses 1 for
+a well-damped response.
+
+- **Lead.** $C(s) = (s / \omega_z + 1) / (s / \omega_p + 1)$ with $\omega_z < \omega_p$ adds
+  phase between its zero and pole, at most
+  $\phi_{\max} = \arcsin\big((\alpha - 1) / (\alpha + 1)\big)$ with $\alpha = \omega_p / \omega_z$,
+  at $\omega = \sqrt{\omega_z \omega_p}$. Placed at crossover, it raises the phase margin. The
+  price is a high-frequency gain $\alpha$ times the DC gain, which amplifies noise.
+- **Lag.** With $\omega_z > \omega_p$ the gain above the pair drops by $\omega_p / \omega_z$.
+  Placed about a decade below crossover, it raises the low-frequency gain relative to crossover,
+  reducing steady-state error, while costing little phase at crossover.
+- **Notch.** A pair of lightly damped zeros cancels one frequency, such as a structural
+  resonance or a known vibration, while leaving gain and phase far from it nearly untouched.
+
+A digital controller needs a map from $s$ to $z$. The Tustin (bilinear) transform maps the
+stable left half-plane onto the unit disk, so a stable filter stays stable, but it compresses
+the frequency axis: a continuous frequency $\omega_a$ lands at the digital frequency $\omega_d$
+with $\omega_a = (2 / \Delta t) \tan(\omega_d \Delta t / 2)$. Prewarping scales the transform so
+that one chosen frequency maps exactly.
+
+### In regulate
 
 `compensator::LeadLag` and `compensator::Notch` shape a signal in frequency, for example ahead of
 or inside a PID loop. Both are discretized from their continuous transfer functions with the

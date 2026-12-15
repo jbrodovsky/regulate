@@ -17,6 +17,12 @@ simulation to a flight controller.
     frozen for 1.0; the rest of the API is not stable before 1.0. The user guide walks through each block, tier by tier, and the
     [examples](examples.md) close the loop on the desktop and on a Cortex-M4F.
 
+## Reading the guide
+
+Each controller in the user guide opens with a short **Theory** section: the problem it solves,
+the continuous-time law or optimization behind it, and what it guarantees. An **In regulate**
+section follows with the discrete law the crate implements, its parameters and its limits.
+
 ## The loop
 
 Every controller in the crate computes one bounded command per step:
