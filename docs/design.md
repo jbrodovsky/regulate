@@ -160,6 +160,19 @@ the two crates are meant to feel like one stack.
     - Rejected: a bundled thrust-vector controller (vehicle-specific), and leaving everything
       to the example (the pointing derivatives are error-prone math that deserves tested
       library code).
+21. **Attitude representation is provisional** (James 2026-12-15): `geometric` keeps nalgebra's
+    `UnitQuaternion` for attitude, with no attitude trait in regulate for now. A shared embedded
+    Lie-groups crate may replace it, and its trait would live in that crate, with regulate
+    depending on it. A trait defined here would force that crate to depend on regulate, or force
+    adapter wrappers (orphan rule), and would guess at an API that does not exist yet.
+    - The swap is contained: the controllers convert attitude to a rotation matrix on entry
+      (`to_rotation_matrix`) and do the law on `Matrix3` with a private `vee`. The only other
+      quaternion operations are `inverse_transform_vector` (`PoseController`) and
+      `from_rotation_matrix` (`PointingFrame`); no Exp or Log. Adopting the Lie crate means
+      making the attitude field types of `AttitudeState`, `AttitudeReference`, `PoseState` and
+      `PoseReference` generic over its trait, plus a type parameter on the controllers and
+      `PointingFrame`, all inside `geometric.rs`.
+    - Revisit when the Lie-groups crate exists, before 1.0, since the change is breaking.
 
 ## Open
 
