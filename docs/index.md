@@ -1,4 +1,15 @@
-# regulate
+# regulate { .crate-title }
+
+<div class="crate-hero" markdown>
+
+![regulate: Feedback control in Rust. Written the way the math is written.](assets/brand/banner-light.svg#only-light)
+![regulate: Feedback control in Rust. Written the way the math is written.](assets/brand/banner-dark.svg#only-dark)
+
+[Read the user guide](guide/tier1.md){ .md-button .md-button--primary }
+[API reference](https://docs.rs/regulate){ .md-button }
+[crates.io](https://crates.io/crates/regulate){ .md-button }
+
+</div>
 
 Feedback control in Rust, written the way the math is written.
 
