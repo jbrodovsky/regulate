@@ -1,3 +1,20 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/jbrodovsky/regulate/main/docs/assets/brand/banner-dark.svg">
+    <img alt="regulate: Feedback control in Rust. Written the way the math is written." src="https://raw.githubusercontent.com/jbrodovsky/regulate/main/docs/assets/brand/banner-light.svg" width="100%">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://crates.io/crates/regulate"><img alt="crates.io" src="https://img.shields.io/crates/v/regulate?style=flat-square&logo=rust&color=9B1C2C"></a>
+  <a href="https://docs.rs/regulate"><img alt="docs.rs" src="https://img.shields.io/docsrs/regulate?style=flat-square&logo=docsdotrs&label=docs.rs"></a>
+  <a href="https://github.com/jbrodovsky/regulate/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/jbrodovsky/regulate/ci.yml?branch=main&style=flat-square&logo=github&label=CI"></a>
+  <a href="https://jbrodovsky.github.io/regulate/"><img alt="user guide" src="https://img.shields.io/badge/guide-GitHub%20Pages-9B1C2C?style=flat-square&logo=materialformkdocs&logoColor=white"></a>
+  <a href="https://docs.rs/regulate"><img alt="no_std, allocation-free" src="https://img.shields.io/badge/no__std-allocation--free-9B1C2C?style=flat-square"></a>
+  <a href="https://github.com/jbrodovsky/regulate/blob/main/rust-toolchain.toml"><img alt="MSRV" src="https://img.shields.io/crates/msrv/regulate?style=flat-square&label=MSRV"></a>
+  <a href="https://github.com/jbrodovsky/regulate#license"><img alt="license" src="https://img.shields.io/crates/l/regulate?style=flat-square"></a>
+</p>
+
 # regulate
 
 Feedback control in Rust, written the way the math is written.

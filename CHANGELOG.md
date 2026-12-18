@@ -10,6 +10,8 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Documentation
 
+- Brand pass: a logo, a README banner (light and dark) with badges, and a user guide restyled in
+  the crate's accent colour, in a look shared with its companion crates.
 - Each controller in the user guide opens with a short theory section (the problem, the
   continuous-time law or optimization behind it, and its guarantees) before the details of the
   implementation.
