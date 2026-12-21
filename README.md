@@ -174,7 +174,7 @@ docs/               user guide (MkDocs); docs/design.md records design decisions
 mkdocs.yml          docs site config
 ```
 
-Preview the docs with `uvx --with-requirements docs/requirements.txt mkdocs serve`.
+Preview the docs with `just serve` (`uvx --with-requirements docs/requirements.txt mkdocs serve`).
 
 ## Contributing
 
