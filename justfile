@@ -79,6 +79,11 @@ api-audit:
 user-guide:
     uvx --with-requirements docs/requirements.txt mkdocs build --strict
 
+# Serve the user guide at http://127.0.0.1:8000, rebuilding on change (not a CI job). The snippets
+# extension pulls code from the examples and the firmware, so those are watched as well as docs/.
+serve address="127.0.0.1:8000":
+    uvx --with-requirements docs/requirements.txt mkdocs serve --strict --dev-addr {{address}} --watch regulate/examples --watch regulate-firmware/src
+
 # Any std use in the core fails to link. Then the PID firmware example is linted for the target,
 # built and measured.
 # bare metal (thumbv7em-none-eabihf): the core and the PID firmware.
