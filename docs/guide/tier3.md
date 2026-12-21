@@ -12,6 +12,35 @@ angles or another local chart, so the error is defined everywhere and has no sin
 follow Lee, Leok and McClamroch (CDC 2010) for a rigid body with inertia $J$,
 $J \dot{\Omega} + \Omega \times J \Omega = M$.
 
+### Theory
+
+A rigid body's attitude lives on the rotation group SO(3), a curved three-dimensional space, not
+a vector space. Every three-parameter description of it, such as Euler angles, is singular
+somewhere (gimbal lock). Unit quaternions are global but cover SO(3) twice, since $q$ and $-q$
+are the same attitude, so a controller acting on a quaternion error can unwind a full turn
+instead of taking the short way, or chatter between the two.
+
+Geometric control defines the error on SO(3) itself, through the attitude error function
+
+$$
+\Psi(R, R_d) = \tfrac{1}{2} \operatorname{tr}\left( I - R_d^\top R \right)
+$$
+
+which is zero only at $R = R_d$ and grows with the angle of the rotation between them. Its
+gradient is the attitude error $e_R$ used by the law below. A Lyapunov function built from
+$\Psi$ and the rotational kinetic energy shows exponential stability for attitude errors below
+90° and exponential attractiveness below 180°. Global
+stability is impossible: no continuous time-invariant feedback can globally stabilize an
+attitude on SO(3) (Bhat and Bernstein, 2000), because of its topology. The best possible is
+almost-global convergence, from every attitude except a set of measure zero, and that is what
+this law achieves.
+
+The translational dynamics, $m \ddot{x} = m g + F$ in the world frame, are linear, so the
+translational law is a PD loop with gravity compensation and acceleration feedforward, which
+makes the position error obey a linear second-order equation exactly.
+
+### Attitude control
+
 Conventions match `estimate`'s Lie groups, so an `estimate` attitude estimate is a valid
 measurement with no conversion:
 
@@ -42,6 +71,8 @@ $$
   acceleration terms are feedforward; `AttitudeReference::constant(R_d)` holds an attitude.
 - **Limits.** The torque is saturated per body axis.
 
+### Pose and translation
+
 `geometric::PoseController` adds a translational loop for a fully actuated body of mass $m$
 (thrusters, underwater vehicles, manipulator end effectors) and returns a body-frame `Wrench`:
 
@@ -65,6 +96,13 @@ $$
 
 `PoseController` computes its force with the same law before rotating it into the body frame.
 The three controllers are static laws, so they keep no state and `reset` does nothing.
+
+### Pointing references
+
+A vehicle that pushes along one body axis, such as a multirotor, cannot choose its force
+direction independently of its attitude: pointing the thrust is the attitude reference. Such a
+vehicle is differentially flat (Mellinger and Kumar, 2011): its attitude, rates and angular
+accelerations follow algebraically from the desired force and its derivatives, plus a heading.
 
 `geometric::PointingFrame` builds an `AttitudeReference` that points one body axis $a$ along a
 world-frame vector $v$, and turns a second body axis $c$, perpendicular to $a$, as close as it can
@@ -136,6 +174,31 @@ than stopping the loop.
 
 ## Sliding mode control
 
+### Theory
+
+Consider a second-order plant $\ddot{y} = f(y, \dot{y}) + b u + d$ whose dynamics $f$ and
+disturbance $d$ are known only to within a bound. Sliding mode control picks a surface
+$s = \dot{e} + \lambda e = 0$ on which the error obeys first-order dynamics,
+$e \propto e^{-\lambda t}$, that do not depend on $f$ or $d$ at all. It then makes the surface attractive by
+enforcing the sliding condition
+
+$$
+\tfrac{1}{2} \frac{d}{dt} s^2 \le -\eta \lvert s \rvert, \qquad \eta > 0
+$$
+
+which reaches $s = 0$ in a finite time, at most $\lvert s(0) \rvert / \eta$, and stays there.
+The law $u = u_{\text{eq}} + k \operatorname{sign}(s)$ does this, where $u_{\text{eq}}$ holds
+$\dot{s} = 0$ for the nominal model and $k$ is large enough to dominate the model error. Any
+uncertainty that enters through the input channel is rejected exactly once sliding (Slotine and
+Li, 1991).
+
+The discontinuous sign function switches infinitely fast in theory, and at a finite sample rate
+it chatters, which wears actuators and excites unmodeled dynamics. A boundary layer replaces it
+with a steep linear band, trading exact invariance for an ultimate bound
+$\lvert s \rvert \le \phi$, so $\lvert e \rvert \le \phi / \lambda$ in steady state.
+
+### In regulate
+
 `nonlinear::SlidingMode` drives the sliding variable $s = \dot{e} + \lambda e$ (with
 $e = r - y$) to zero, after which the error decays as $e^{-\lambda t}$ regardless of bounded
 model error:
@@ -156,6 +219,29 @@ estimated by the caller, not differentiated inside.
 
 ## INDI
 
+### Theory
+
+Nonlinear dynamic inversion (NDI, or feedback linearization) cancels the dynamics of a plant
+$\dot{x} = f(x) + G(x) u$ with $u = G^{-1} (\nu - f(x))$, which leaves $\dot{x} = \nu$ for a
+linear outer loop to command. It needs an accurate model of $f$, which is often the hardest part
+to get (aerodynamics, for example).
+
+Incremental NDI expands the dynamics to first order about the current sample
+$(x_0, u_0)$:
+
+$$
+\dot{x} \approx \dot{x}_0 + G(x_0) (u - u_0)
+$$
+
+The change in $f$ over one short sample is neglected next to the change produced by the
+actuators, which holds when the actuators and the sample rate are fast compared with the
+dynamics. Setting $\dot{x} = \nu$ gives the law below. The measured acceleration $\dot{x}_0$
+replaces the model of $f$, so the controller is robust to model error in $f$, but it depends on a
+good acceleration measurement, and on $\dot{x}_0$ and $u_0$ being synchronized (Sieberling, Chu
+and Mulder, 2010; Smeur, Chu and de Croon, 2016).
+
+### In regulate
+
 `nonlinear::Indi` commands an increment on the measured actuator
 position $u_0$ from the measured acceleration $\dot{x}_0$:
 
@@ -168,6 +254,20 @@ a model. The desired acceleration $\nu$ usually comes from an outer linear loop.
 $\dot{x}_0$ and $u_0$ with the same filter, or the increment is biased.
 
 ## Control allocation
+
+### Theory
+
+A vehicle with more actuators than controlled axes, $M > N$, has many commands that produce the
+same virtual command: $B u = \nu$ with $B \in \mathbb{R}^{N \times M}$ of full row rank has an
+$(M - N)$-dimensional family of solutions. Without limits, the minimum-norm one is the
+Moore-Penrose pseudo-inverse, $u = B^{+} \nu = B^\top (B B^\top)^{-1} \nu$. Actuator limits
+bound $u$ to a box, whose image under $B$ is the attainable set, a polytope. A $\nu$ inside it
+can be met within the limits, though the pseudo-inverse may still pick a $u$ outside them; a
+$\nu$ outside it cannot be met at all, and the allocator has to decide which axes to give up.
+Posed as a constrained least-squares problem, both cases are solved exactly by an active-set
+method (Härkegård, 2002).
+
+### In regulate
 
 The `allocation` module maps a virtual command $\nu$ (forces and
 moments) to $M$ actuators through the effectiveness $B$, with $B u = \nu$ and per-actuator

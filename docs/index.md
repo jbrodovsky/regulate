@@ -1,4 +1,15 @@
-# regulate
+# regulate { .crate-title }
+
+<div class="crate-hero" markdown>
+
+![regulate: Feedback control in Rust. Written the way the math is written.](assets/brand/banner-light.svg#only-light)
+![regulate: Feedback control in Rust. Written the way the math is written.](assets/brand/banner-dark.svg#only-dark)
+
+[Read the user guide](guide/tier1.md){ .md-button .md-button--primary }
+[API reference](https://docs.rs/regulate){ .md-button }
+[crates.io](https://crates.io/crates/regulate){ .md-button }
+
+</div>
 
 Feedback control in Rust, written the way the math is written.
 
@@ -16,6 +27,12 @@ simulation to a flight controller.
     thrust vectoring, sliding mode control, INDI and control allocation. Canonical plants and step-response metrics check a loop. The `Controller` trait is
     frozen for 1.0; the rest of the API is not stable before 1.0. The user guide walks through each block, tier by tier, and the
     [examples](examples.md) close the loop on the desktop and on a Cortex-M4F.
+
+## Reading the guide
+
+Each controller in the user guide opens with a short **Theory** section: the problem it solves,
+the continuous-time law or optimization behind it, and what it guarantees. An **In regulate**
+section follows with the discrete law the crate implements, its parameters and its limits.
 
 ## The loop
 
