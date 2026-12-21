@@ -141,7 +141,7 @@ The [quadrotor example](../examples.md#quadrotor-thrust-vectoring-from-generic-b
 on a circle:
 
 ```rust
---8<-- "regulate/examples/quadrotor_circle.rs:loop"
+--8<-- "regulate-examples/examples/quadrotor_circle.rs:loop"
 ```
 
 `PointingFrame` differentiates exactly what it is given, so where the derivatives of $f_d$ come

@@ -43,15 +43,16 @@ jobs:
         include:
           - name: default
             flags: ""
-          # regulate-firmware is linted for the host here and for the target in `bare-metal`.
-          # Cargo unifies features across the workspace, so it is excluded from the no_std rows,
-          # where its dependency on the core would hide which features each row turns on.
+          # The firmware is linted for the host here and for the target in `bare-metal`. Cargo
+          # unifies features across the workspace, so the examples and the firmware are excluded
+          # from the no_std rows, where their dependencies on the core would hide which features
+          # each row turns on.
           - name: no_std
-            flags: --exclude regulate-firmware --no-default-features
+            flags: --exclude regulate-examples --exclude regulate-firmware --no-default-features
           - name: no_std + alloc
-            flags: --exclude regulate-firmware --no-default-features --features alloc
+            flags: --exclude regulate-examples --exclude regulate-firmware --no-default-features --features alloc
           - name: no_std + libm
-            flags: --exclude regulate-firmware --no-default-features --features libm
+            flags: --exclude regulate-examples --exclude regulate-firmware --no-default-features --features libm
           - name: serde
             flags: --features serde
     steps:
@@ -86,8 +87,9 @@ jobs:
       # anti-windup, bumpless transfer) and exits non-zero if one leaves its bounds.
       - name: Run every example
         run: |
-          for file in regulate/examples/*.rs; do
-            cargo run --release -p regulate --example "$(basename "$file" .rs)" || exit 1
+          cargo build --release -p regulate-examples --examples
+          for file in regulate-examples/examples/*.rs; do
+            cargo run --quiet --release -p regulate-examples --example "$(basename "$file" .rs)" || exit 1
           done
 
   coverage:

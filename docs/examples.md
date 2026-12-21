@@ -36,14 +36,14 @@ at $\tau_{cl} \ln 50 = 78.2$ ms.
 ## Desktop: metrics, anti-windup and bumpless transfer
 
 ```sh
-cargo run -p regulate --example dc_motor_speed
+cargo run -p regulate-examples --example dc_motor_speed
 ```
 
 Each control period the controller reads the speed, the drive clamps its command to the supply,
 and the motor integrates over the period:
 
 ```rust
---8<-- "regulate/examples/dc_motor_speed.rs:simulate"
+--8<-- "regulate-examples/examples/dc_motor_speed.rs:simulate"
 ```
 
 The example runs four scenarios:
@@ -60,7 +60,7 @@ The example runs four scenarios:
 The only difference between scenarios 2 and 3 is where the limit lives:
 
 ```rust
---8<-- "regulate/examples/dc_motor_speed.rs:controllers"
+--8<-- "regulate-examples/examples/dc_motor_speed.rs:controllers"
 ```
 
 | Scenario                          | Rise time | Overshoot | Settling time | Steady-state error |
@@ -85,7 +85,7 @@ controller with a 150 rad/s setpoint. `Pid::track` back-solves the integrator ev
 so that the law would have produced the applied voltage:
 
 ```rust
---8<-- "regulate/examples/dc_motor_speed.rs:transfer"
+--8<-- "regulate-examples/examples/dc_motor_speed.rs:transfer"
 ```
 
 The first automatic command is 3.007 V with tracking. Without it, a fresh integrator gives
@@ -99,14 +99,14 @@ from an encoder and the command would set a PWM duty cycle, and those two lines 
 change. The step-response metrics are computed on the target from a fixed buffer.
 
 ```rust
---8<-- "regulate-firmware/src/main.rs:loop"
+--8<-- "regulate-examples/firmware/src/main.rs:loop"
 ```
 
 On `thumbv7em-none-eabihf` the binary uses cortex-m-rt and reports over semihosting. It also
 times `Controller::update` with SysTick, which under QEMU's `-icount` counts instructions:
 
 ```rust
---8<-- "regulate-firmware/src/main.rs:target"
+--8<-- "regulate-examples/firmware/src/main.rs:target"
 ```
 
 Build it, and see its footprint, with:
@@ -136,7 +136,7 @@ instructions per update.
 ## Cascade: a position servo
 
 ```sh
-cargo run -p regulate --example dc_motor_position
+cargo run -p regulate-examples --example dc_motor_position
 ```
 
 A position loop drives the speed loop above, which drives the motor voltage. The plant is the
@@ -144,7 +144,7 @@ same motor with its shaft angle $\theta$ added as a third state, and a brake. Th
 it in a few lines on top of `DcMotor`, which shows how to bring your own plant to `rk4_step`:
 
 ```rust
---8<-- "regulate/examples/dc_motor_position.rs:servo"
+--8<-- "regulate-examples/examples/dc_motor_position.rs:servo"
 ```
 
 The position loop is a PI, so it follows a constant-speed move without lag, with
@@ -154,7 +154,7 @@ rated 1000 rad/s, more than the motor reaches on 12 V. A
 the two loops and implements `Controller`, with the pair (angle, speed) as its measurement:
 
 ```rust
---8<-- "regulate/examples/dc_motor_position.rs:cascade"
+--8<-- "regulate-examples/examples/dc_motor_position.rs:cascade"
 ```
 
 The example commands a 10 rad step half a second before the brake releases, as if the drive were
@@ -166,7 +166,7 @@ nothing winds up. The same loops called by hand, without that one call, show wha
 otherwise:
 
 ```rust
---8<-- "regulate/examples/dc_motor_position.rs:by_hand"
+--8<-- "regulate-examples/examples/dc_motor_position.rs:by_hand"
 ```
 
 | Scenario, from the brake release | Rise time | Overshoot | Settling time | Steady-state error |
@@ -187,7 +187,7 @@ because the limit lives inside it.
 ## Quadrotor: thrust vectoring from generic blocks
 
 ```sh
-cargo run -p regulate --example quadrotor_circle
+cargo run -p regulate-examples --example quadrotor_circle
 ```
 
 regulate has no multirotor controller. A body that can push only along one axis is wired from
@@ -216,7 +216,7 @@ Each period, at 1 kHz:
    $f = \operatorname{clamp}(f_d \cdot R e_3, 0, f_{\max})$.
 
 ```rust
---8<-- "regulate/examples/quadrotor_circle.rs:loop"
+--8<-- "regulate-examples/examples/quadrotor_circle.rs:loop"
 ```
 
 The derivatives of $f_d$ come from the reference alone (differential flatness):

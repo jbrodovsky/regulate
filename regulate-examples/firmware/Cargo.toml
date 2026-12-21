@@ -17,7 +17,9 @@ bench = false
 
 [dependencies]
 # No std and no features: a PI loop, the plant and the metrics need no float math library.
-regulate = { path = "../regulate", default-features = false }
+regulate = { path = "../../regulate", default-features = false }
+# Without `std` the examples crate is only the motor and its design: no simulator, no plotting.
+regulate-examples = { path = "..", default-features = false }
 
 # The bare-metal runtime, for `thumbv7em-none-eabihf` only. On the host the binary runs the same
 # loop with std, which is what CI compares the QEMU run against.

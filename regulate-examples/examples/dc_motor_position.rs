@@ -15,20 +15,23 @@
 //!    integrator winds up for the whole half second, and after the release the shaft nearly
 //!    doubles its move before coming back.
 //!
-//! Run it with `cargo run -p regulate --example dc_motor_position`.
+//! Run it with `cargo run -p regulate-examples --example dc_motor_position`.
 
 use std::error::Error;
 
 use regulate::loops::Cascade;
-use regulate::metrics::{StepConfig, StepMetrics, step_metrics};
 use regulate::pid::{Gains, Pid};
-use regulate::plants::{DcMotor, Plant, rk4_step};
+use regulate::plants::{DcMotor, Plant};
 use regulate::{ControlError, Controller, OutputLimits};
+use regulate_examples::dc_motor::{HOBBY_MOTOR, SUPPLY_VOLTAGE};
+use regulate_examples::figure::{Color, Corner, Figure};
+use regulate_examples::harness::{Options, Response, check, print_metrics, print_metrics_header};
+use regulate_examples::hold;
 
 /// The controller's period $\Delta t$, in seconds: both loops run at 1 kHz.
 const TIME_STEP: f64 = 1e-3;
 /// RK4 sub-steps of the servo per control period, with the voltage held across them.
-const PLANT_SUBSTEPS: u32 = 10;
+const PLANT_SUBSTEPS: u16 = 10;
 /// Control periods the brake holds the shaft in the late-release runs: half a second.
 const BRAKE_STEPS: u32 = 500;
 /// Control periods simulated after the release: 4 s, long enough for the last sample to be the
@@ -38,8 +41,6 @@ const RESPONSE_STEPS: u32 = 4_000;
 const ROW_EVERY: u32 = 250;
 /// The position step, in radians: about 1.6 turns.
 const TARGET: f64 = 10.0;
-/// The supply voltage, in volts: the speed loop's limit.
-const SUPPLY_VOLTAGE: f64 = 12.0;
 /// The motor's rated speed, in rad/s: the position loop's limit. On 12 V the motor reaches only
 /// about 570 rad/s.
 const RATED_SPEED: f64 = 1_000.0;
@@ -49,17 +50,6 @@ const SPEED_LOOP_TIME_CONSTANT: f64 = 0.02;
 const POSITION_PROPORTIONAL_GAIN: f64 = 15.0;
 /// The position loop's integral gain $k_i$, in (rad/s)/(rad·s).
 const POSITION_INTEGRAL_GAIN: f64 = 30.0;
-
-/// Rotor inertia $J$, in kg·m².
-const INERTIA: f64 = 2e-5;
-/// Viscous friction $b$, in N·m·s.
-const FRICTION: f64 = 1e-5;
-/// Torque and back-EMF constant $K_t$, in N·m/A.
-const MOTOR_CONSTANT: f64 = 0.02;
-/// Armature resistance $R$, in ohms.
-const RESISTANCE: f64 = 2.0;
-/// Armature inductance $L$, in henries.
-const INDUCTANCE: f64 = 1e-3;
 
 // --8<-- [start:servo]
 /// The motor with its shaft angle as a third state, $x = [\theta, \omega, i]$, and a brake.
@@ -98,44 +88,6 @@ impl Plant<f64, 3> for Servo {
 }
 // --8<-- [end:servo]
 
-/// The sampled response of one run.
-#[derive(Debug, Default)]
-struct Response {
-    /// Sample times $t_k$, in seconds.
-    times: Vec<f64>,
-    /// Measured shaft angles $\theta_k$, in radians.
-    angles: Vec<f64>,
-}
-
-impl Response {
-    /// Returns the step-response metrics of the samples from `start` on, timed from `start`.
-    fn metrics_from(&self, start: f64) -> Result<StepMetrics<f64>, ControlError> {
-        let (times, angles): (Vec<f64>, Vec<f64>) = self
-            .times
-            .iter()
-            .zip(&self.angles)
-            .filter(|&(&time, _)| time >= start)
-            .map(|(&time, &angle)| (time - start, angle))
-            .unzip();
-        step_metrics(&times, &angles, TARGET, &StepConfig::default())
-    }
-}
-
-/// Designs the speed loop's PI gains to cancel the motor's mechanical pole, as in
-/// `dc_motor_speed`.
-///
-/// ```math
-/// \tau_m = \frac{J R}{R b + K_t^2}, \qquad
-/// k_p = \frac{\tau_m}{K \tau_{cl}}, \qquad
-/// k_i = \frac{k_p}{\tau_m}
-/// ```
-fn speed_gains(motor: &DcMotor<f64>) -> Result<Gains<f64>, ControlError> {
-    let mechanical_time_constant = INERTIA * RESISTANCE / (RESISTANCE * FRICTION + MOTOR_CONSTANT * MOTOR_CONSTANT);
-    let proportional_gain = mechanical_time_constant / (motor.dc_gain() * SPEED_LOOP_TIME_CONSTANT);
-    let integral_gain = proportional_gain / mechanical_time_constant;
-    Gains::parallel(proportional_gain, integral_gain, 0.0)
-}
-
 /// Runs a step to [`TARGET`] from rest, with the brake released after `brake_steps` periods,
 /// and records the response.
 ///
@@ -156,43 +108,29 @@ fn simulate(
         };
         let [angle, speed, _] = state;
         let voltage = supply.clamp(control(angle, speed)?);
-        response.times.push(f64::from(step) * TIME_STEP);
-        response.angles.push(servo.output(&state));
-        state = hold(&servo, &state, voltage);
+        response.record(f64::from(step) * TIME_STEP, servo.output(&state), voltage);
+        state = hold(&servo, &state, voltage, TIME_STEP, PLANT_SUBSTEPS);
     }
     Ok(response)
 }
 
-/// Integrates the servo over one control period with the voltage held: $n$ RK4 sub-steps.
-fn hold(servo: &Servo, state: &[f64; 3], voltage: f64) -> [f64; 3] {
-    let substep = TIME_STEP / f64::from(PLANT_SUBSTEPS);
-    (0..PLANT_SUBSTEPS).fold(*state, |state, _| rk4_step(servo, &state, voltage, substep))
-}
-
-/// Prints one row of the metrics table.
-fn print_metrics(label: &str, metrics: &StepMetrics<f64>) {
-    println!(
-        "{label:<30} {:>8.1} ms {:>8.1} % {:>8.1} ms {:>9.4} rad",
-        1e3 * metrics.rise_time,
-        1e2 * metrics.overshoot,
-        1e3 * metrics.settling_time,
-        metrics.steady_state_error,
-    );
-}
-
-/// Returns an error carrying `message` unless `condition` holds.
-fn check(condition: bool, message: &str) -> Result<(), Box<dyn Error>> {
-    if condition { Ok(()) } else { Err(message.into()) }
+/// The first 3 s of a response.
+fn first_seconds(points: impl Iterator<Item = (f64, f64)>) -> impl Iterator<Item = (f64, f64)> {
+    points.take_while(|&(time, _)| time <= 3.0)
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let motor = DcMotor::new(INERTIA, FRICTION, MOTOR_CONSTANT, RESISTANCE, INDUCTANCE)?;
+    let options = Options::from_env()?;
+    let motor = HOBBY_MOTOR.plant()?;
     let release = f64::from(BRAKE_STEPS) * TIME_STEP;
 
     // --8<-- [start:cascade]
     let position_gains = Gains::parallel(POSITION_PROPORTIONAL_GAIN, POSITION_INTEGRAL_GAIN, 0.0)?;
     let position_loop = Pid::new(position_gains, OutputLimits::symmetric(RATED_SPEED)?);
-    let speed_loop = Pid::new(speed_gains(&motor)?, OutputLimits::symmetric(SUPPLY_VOLTAGE)?);
+    let speed_loop = Pid::new(
+        HOBBY_MOTOR.pi_gains(SPEED_LOOP_TIME_CONSTANT)?,
+        OutputLimits::symmetric(SUPPLY_VOLTAGE)?,
+    );
     // The cascade's measurement is the pair (angle, speed), and its command is the voltage.
     let mut servo = Cascade::new(position_loop, speed_loop);
     let cascaded = simulate(motor, BRAKE_STEPS, |angle, speed| {
@@ -215,9 +153,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     })?;
     // --8<-- [end:by_hand]
 
-    let reference_metrics = reference.metrics_from(0.0)?;
-    let cascaded_metrics = cascaded.metrics_from(release)?;
-    let unprotected_metrics = unprotected.metrics_from(release)?;
+    let reference_metrics = reference.metrics_from(0.0, TARGET)?;
+    let cascaded_metrics = cascaded.metrics_from(release, TARGET)?;
+    let unprotected_metrics = unprotected.metrics_from(release, TARGET)?;
 
     println!("DC motor position servo: position PI over speed PI, +/-{SUPPLY_VOLTAGE} V supply, 1 kHz");
     println!(
@@ -232,7 +170,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         1e3 * release
     );
     println!("{:>8} {:>14} {:>14}", "time", "cascade", "by hand");
-    let samples = cascaded.times.iter().zip(&cascaded.angles).zip(&unprotected.angles);
+    let samples = cascaded.times.iter().zip(&cascaded.outputs).zip(&unprotected.outputs);
     for (step, ((time, angle), unprotected_angle)) in (0_u32..).zip(samples) {
         if step.is_multiple_of(ROW_EVERY) {
             println!("{:>5.0} ms {angle:>10.3} rad {unprotected_angle:>10.3} rad", 1e3 * time);
@@ -240,10 +178,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     println!();
     println!("metrics from the brake release");
-    println!(
-        "{:<30} {:>11} {:>10} {:>11} {:>13}",
-        "", "rise time", "overshoot", "settling", "ss error"
-    );
+    print_metrics_header();
     print_metrics("brake released, reference", &reference_metrics);
     print_metrics("released late, cascade", &cascaded_metrics);
     print_metrics("released late, by hand", &unprotected_metrics);
@@ -262,6 +197,25 @@ fn main() -> Result<(), Box<dyn Error>> {
         cascaded_metrics.settling_time < unprotected_metrics.settling_time,
         "with saturation feedback, the late release should settle sooner than without",
     )?;
+    options.save(
+        "dc_motor_position",
+        &Figure::new("time (s)", "shaft angle (rad)")
+            .line("setpoint", Color::Black, [(0.0, TARGET), (3.0, TARGET)])
+            .line(
+                "by hand, no saturation feedback",
+                Color::Orange,
+                first_seconds(unprotected.output_points()),
+            )
+            .line("cascade", Color::Blue, first_seconds(cascaded.output_points()))
+            .legend(Corner::UpperRight)
+            .panel("voltage (V)")
+            .line("", Color::Orange, first_seconds(unprotected.command_points()))
+            .line("", Color::Blue, first_seconds(cascaded.command_points()))
+            .limit("supply", SUPPLY_VOLTAGE)
+            .limit("", -SUPPLY_VOLTAGE)
+            .legend(Corner::UpperRight),
+    )?;
+
     let errors =
         [reference_metrics, cascaded_metrics, unprotected_metrics].map(|metrics| metrics.steady_state_error.abs());
     check(

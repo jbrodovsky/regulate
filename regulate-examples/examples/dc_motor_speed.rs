@@ -14,72 +14,34 @@
 //! 4. A switch from manual to automatic. With [`Pid::track`] the command carries on from the
 //!    operator's; without it, it jumps.
 //!
-//! Run it with `cargo run -p regulate --example dc_motor_speed`.
+//! Run it with `cargo run -p regulate-examples --example dc_motor_speed`.
 
 use std::error::Error;
 
-use regulate::metrics::{StepConfig, StepMetrics, step_metrics};
-use regulate::pid::{Gains, Pid};
-use regulate::plants::{DcMotor, Plant, rk4_step};
+use regulate::metrics::StepMetrics;
+use regulate::pid::Pid;
+use regulate::plants::{DcMotor, Plant};
 use regulate::{ControlError, Controller, OutputLimits};
+use regulate_examples::dc_motor::{HOBBY_MOTOR, SUPPLY_VOLTAGE};
+use regulate_examples::figure::{Color, Corner, Figure};
+use regulate_examples::harness::{Options, Response, check, print_metrics, print_metrics_header, simulate};
+use regulate_examples::hold;
 
 /// The controller's period $\Delta t$, in seconds: a 1 kHz loop.
 const TIME_STEP: f64 = 1e-3;
 /// RK4 sub-steps of the motor per control period, with the voltage held across them.
-const PLANT_SUBSTEPS: u32 = 10;
+const PLANT_SUBSTEPS: u16 = 10;
 /// Control periods simulated per step response: 1 s, long enough for the last sample to be the
 /// final value.
 const STEPS: u32 = 1_000;
 /// One trace row every this many periods.
 const ROW_EVERY: u32 = 50;
-/// The supply voltage, in volts: the drive can apply $\pm 12$ V and no more.
-const SUPPLY_VOLTAGE: f64 = 12.0;
 /// The small speed step, in rad/s: its first command, $k_p r = 5$ V, is inside the supply.
 const SMALL_STEP: f64 = 50.0;
 /// The large speed step, in rad/s (about 2900 rpm): it saturates the supply for about 35 ms.
 const LARGE_STEP: f64 = 300.0;
 /// The closed-loop time constant the PI gains are designed for, in seconds.
 const CLOSED_LOOP_TIME_CONSTANT: f64 = 0.02;
-
-/// Rotor inertia $J$, in kg·m².
-const INERTIA: f64 = 2e-5;
-/// Viscous friction $b$, in N·m·s.
-const FRICTION: f64 = 1e-5;
-/// Torque and back-EMF constant $K_t$, in N·m/A.
-const MOTOR_CONSTANT: f64 = 0.02;
-/// Armature resistance $R$, in ohms.
-const RESISTANCE: f64 = 2.0;
-/// Armature inductance $L$, in henries.
-const INDUCTANCE: f64 = 1e-3;
-
-/// The sampled closed-loop response of one run.
-#[derive(Debug, Default)]
-struct Response {
-    /// Sample times $t_k$, in seconds.
-    times: Vec<f64>,
-    /// Measured speeds $\omega_k$, in rad/s.
-    speeds: Vec<f64>,
-    /// Voltages actually applied to the motor, in volts.
-    voltages: Vec<f64>,
-}
-
-/// Designs PI gains that cancel the motor's mechanical pole.
-///
-/// Neglecting the armature inductance (its time constant $L / R$ is 0.5 ms), the motor is a first-order lag from voltage to speed
-/// with DC gain $K$ and mechanical time constant $\tau_m$. Placing the PI zero on its pole
-/// leaves a first-order closed loop with time constant $\tau_{cl}$:
-///
-/// ```math
-/// \tau_m = \frac{J R}{R b + K_t^2}, \qquad
-/// k_p = \frac{\tau_m}{K \tau_{cl}}, \qquad
-/// k_i = \frac{k_p}{\tau_m}
-/// ```
-fn pi_gains(motor: &DcMotor<f64>) -> Result<Gains<f64>, ControlError> {
-    let mechanical_time_constant = INERTIA * RESISTANCE / (RESISTANCE * FRICTION + MOTOR_CONSTANT * MOTOR_CONSTANT);
-    let proportional_gain = mechanical_time_constant / (motor.dc_gain() * CLOSED_LOOP_TIME_CONSTANT);
-    let integral_gain = proportional_gain / mechanical_time_constant;
-    Gains::parallel(proportional_gain, integral_gain, 0.0)
-}
 
 // --8<-- [start:simulate]
 /// Runs a setpoint step from rest and records the response.
@@ -94,24 +56,10 @@ fn pi_gains(motor: &DcMotor<f64>) -> Result<Gains<f64>, ControlError> {
 /// ```
 fn step_response(controller: &mut Pid<f64>, motor: &DcMotor<f64>, setpoint: f64) -> Result<Response, ControlError> {
     let supply = OutputLimits::symmetric(SUPPLY_VOLTAGE)?;
-    let mut state = [0.0, 0.0];
-    let mut response = Response::default();
-    for step in 0..=STEPS {
-        let speed = motor.output(&state);
-        let command = controller.update(&setpoint, &speed, TIME_STEP)?;
-        let voltage = supply.clamp(command);
-        response.times.push(f64::from(step) * TIME_STEP);
-        response.speeds.push(speed);
-        response.voltages.push(voltage);
-        state = hold(motor, &state, voltage);
-    }
-    Ok(response)
-}
-
-/// Integrates the motor over one control period with the voltage held: $n$ RK4 sub-steps.
-fn hold(motor: &DcMotor<f64>, state: &[f64; 2], voltage: f64) -> [f64; 2] {
-    let substep = TIME_STEP / f64::from(PLANT_SUBSTEPS);
-    (0..PLANT_SUBSTEPS).fold(*state, |state, _| rk4_step(motor, &state, voltage, substep))
+    simulate(motor, [0.0, 0.0], TIME_STEP, STEPS, |_, state| {
+        let command = controller.update(&setpoint, &motor.output(&state), TIME_STEP)?;
+        Ok(supply.clamp(command))
+    })
 }
 // --8<-- [end:simulate]
 
@@ -141,41 +89,48 @@ fn manual_to_automatic(
         if tracking {
             controller.track(setpoint, motor.output(&state), manual, TIME_STEP)?;
         }
-        state = hold(motor, &state, manual);
+        state = hold(motor, &state, manual, TIME_STEP, PLANT_SUBSTEPS);
     }
     let automatic = controller.update(&setpoint, &motor.output(&state), TIME_STEP)?;
     Ok(Transfer { manual, automatic })
 }
 // --8<-- [end:transfer]
 
-/// Prints one row of the metrics table.
-fn print_metrics(label: &str, metrics: &StepMetrics<f64>) {
-    println!(
-        "{label:<32} {:>8.1} ms {:>8.1} % {:>8.1} ms {:>9.3} rad/s",
-        1e3 * metrics.rise_time,
-        1e2 * metrics.overshoot,
-        1e3 * metrics.settling_time,
-        metrics.steady_state_error,
-    );
+/// The first half second of a response, where everything happens.
+fn first_half(points: impl Iterator<Item = (f64, f64)>) -> impl Iterator<Item = (f64, f64)> {
+    points.take_while(|&(time, _)| time <= 0.5)
 }
 
-/// Returns an error carrying `message` unless `condition` holds.
-fn check(condition: bool, message: &str) -> Result<(), Box<dyn Error>> {
-    if condition { Ok(()) } else { Err(message.into()) }
+/// Draws the large step with the limit in the controller and as a wrapper.
+fn save_figure(options: Options, inside: &Response, outside: &Response) -> std::io::Result<()> {
+    options.save(
+        "dc_motor_speed",
+        &Figure::new("time (s)", "speed (rad/s)")
+            .line("setpoint", Color::Black, [(0.0, LARGE_STEP), (0.5, LARGE_STEP)])
+            .line("limit as wrapper", Color::Orange, first_half(outside.output_points()))
+            .line("limit in controller", Color::Blue, first_half(inside.output_points()))
+            .legend(Corner::LowerRight)
+            .panel("voltage (V)")
+            .line("", Color::Orange, first_half(outside.command_points()))
+            .line("", Color::Blue, first_half(inside.command_points()))
+            .limit("supply", SUPPLY_VOLTAGE)
+            .legend(Corner::UpperRight),
+    )?;
+    Ok(())
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let motor = DcMotor::new(INERTIA, FRICTION, MOTOR_CONSTANT, RESISTANCE, INDUCTANCE)?;
-    let gains = pi_gains(&motor)?;
+    let options = Options::from_env()?;
+    let motor = HOBBY_MOTOR.plant()?;
+    let gains = HOBBY_MOTOR.pi_gains(CLOSED_LOOP_TIME_CONSTANT)?;
     let supply = OutputLimits::symmetric(SUPPLY_VOLTAGE)?;
-    let config = StepConfig::default();
 
     // A first-order lag with time constant τ rises from 10% to 90% in τ ln 9 and enters the 2%
     // band at τ ln 50.
     let design_rise_time = CLOSED_LOOP_TIME_CONSTANT * 9.0_f64.ln();
     let design_settling_time = CLOSED_LOOP_TIME_CONSTANT * 50.0_f64.ln();
     let small = step_response(&mut Pid::new(gains, supply), &motor, SMALL_STEP)?;
-    let small_metrics = step_metrics(&small.times, &small.speeds, SMALL_STEP, &config)?;
+    let small_metrics = small.metrics(SMALL_STEP)?;
 
     // --8<-- [start:controllers]
     // The supply limit inside the controller: saturation is part of the law, so the default
@@ -187,8 +142,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     // --8<-- [end:controllers]
     let inside = step_response(&mut limited, &motor, LARGE_STEP)?;
     let outside = step_response(&mut wrapped, &motor, LARGE_STEP)?;
-    let inside_metrics = step_metrics(&inside.times, &inside.speeds, LARGE_STEP, &config)?;
-    let outside_metrics = step_metrics(&outside.times, &outside.speeds, LARGE_STEP, &config)?;
+    let inside_metrics = inside.metrics(LARGE_STEP)?;
+    let outside_metrics = outside.metrics(LARGE_STEP)?;
 
     println!("DC motor speed loop: +/-{SUPPLY_VOLTAGE} V supply, 1 kHz");
     println!(
@@ -204,8 +159,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "{:>8} {:>11} {:>10} {:>11} {:>10}",
         "time", "speed", "voltage", "speed", "voltage"
     );
-    let samples = inside.times.iter().zip(&inside.speeds).zip(&inside.voltages);
-    let wrapped_samples = outside.speeds.iter().zip(&outside.voltages);
+    let samples = inside.times.iter().zip(&inside.outputs).zip(&inside.commands);
+    let wrapped_samples = outside.outputs.iter().zip(&outside.commands);
     for (step, (((time, speed), voltage), (wrapped_speed, wrapped_voltage))) in
         (0_u32..).zip(samples.zip(wrapped_samples))
     {
@@ -217,16 +172,15 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
     println!();
-    println!(
-        "{:<32} {:>11} {:>10} {:>11} {:>15}",
-        "", "rise time", "overshoot", "settling", "ss error"
-    );
-    println!(
-        "{:<32} {:>8.1} ms {:>8.1} % {:>8.1} ms",
+    print_metrics_header();
+    print_metrics(
         "design (first-order lag)",
-        1e3 * design_rise_time,
-        0.0,
-        1e3 * design_settling_time
+        &StepMetrics {
+            rise_time: design_rise_time,
+            overshoot: 0.0,
+            settling_time: design_settling_time,
+            steady_state_error: 0.0,
+        },
     );
     print_metrics(&format!("{SMALL_STEP} rad/s, unsaturated"), &small_metrics);
     print_metrics(&format!("{LARGE_STEP} rad/s, limit in controller"), &inside_metrics);
@@ -261,6 +215,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         inside_metrics.settling_time < outside_metrics.settling_time,
         "with the limit in the controller, the response should settle sooner than the wrapper's",
     )?;
+    save_figure(options, &inside, &outside)?;
+
     let errors = [small_metrics, inside_metrics, outside_metrics].map(|metrics| metrics.steady_state_error.abs());
     check(
         errors.iter().all(|&error| error < 0.01),

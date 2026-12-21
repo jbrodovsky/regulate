@@ -21,7 +21,7 @@
 //! the circle for 10 s within 1 mm of position and 1 mrad of attitude; the example exits with an
 //! error otherwise.
 //!
-//! Run it with `cargo run -p regulate --example quadrotor_circle`.
+//! Run it with `cargo run -p regulate-examples --example quadrotor_circle`.
 
 use std::error::Error;
 
@@ -31,6 +31,8 @@ use regulate::geometric::{
     TranslationController, TranslationReference, TranslationState, VectorDerivatives,
 };
 use regulate::{Controller, OutputLimits};
+use regulate_examples::figure::{Color, Corner, Figure};
+use regulate_examples::harness::{Options, check};
 
 /// The controller's period $\Delta t$, in seconds: both loops run at 1 kHz.
 const TIME_STEP: f64 = 1e-3;
@@ -124,6 +126,14 @@ fn circle(time: f64) -> Waypoint {
 /// The worst tracking errors after the settling window, and a trace of the run.
 #[derive(Debug, Default)]
 struct Tracking {
+    /// The path $(x, y)$ flown over the ground, in metres.
+    path: Vec<(f64, f64)>,
+    /// The position error over time, in metres.
+    position_error: Vec<(f64, f64)>,
+    /// The attitude error over time, in radians.
+    attitude_error: Vec<(f64, f64)>,
+    /// The thrust over time, in N.
+    thrust: Vec<(f64, f64)>,
     /// The largest position error $\lVert x - x_d \rVert$ while tracking, in metres.
     worst_position: f64,
     /// The largest attitude error, the angle from $R$ to $R_d$, while tracking, in radians.
@@ -142,15 +152,17 @@ impl Tracking {
     ) {
         let position_error = (quadrotor.position - waypoint.reference.position).norm();
         let attitude_error = quadrotor.attitude.attitude.angle_to(&reference.attitude);
+        let time = f64::from(step) * TIME_STEP;
+        self.path.push((quadrotor.position.x, quadrotor.position.y));
+        self.position_error.push((time, position_error));
+        self.attitude_error.push((time, attitude_error));
+        self.thrust.push((time, thrust));
         if step >= SETTLING_STEPS {
             self.worst_position = self.worst_position.max(position_error);
             self.worst_attitude = self.worst_attitude.max(attitude_error);
         }
         if step.is_multiple_of(ROW_EVERY) {
-            println!(
-                "{:>4.0} s {position_error:>14.6} m {attitude_error:>12.6} rad {thrust:>8.3} N",
-                f64::from(step) * TIME_STEP
-            );
+            println!("{time:>4.0} s {position_error:>14.6} m {attitude_error:>12.6} rad {thrust:>8.3} N");
         }
     }
 }
@@ -192,12 +204,39 @@ impl Quadrotor {
     }
 }
 
-/// Returns an error carrying `message` unless `condition` holds.
-fn check(condition: bool, message: &str) -> Result<(), Box<dyn Error>> {
-    if condition { Ok(()) } else { Err(message.into()) }
+/// Draws the path over the ground, and the errors and thrust while it settles.
+fn save_figures(options: Options, tracking: &Tracking) -> std::io::Result<()> {
+    let circle_points = (0..=360_u32).map(|degree| {
+        let waypoint = circle(f64::from(degree).to_radians() / CIRCLE_RATE);
+        (waypoint.reference.position.x, waypoint.reference.position.y)
+    });
+    options.save(
+        "quadrotor_path",
+        &Figure::new("x (m)", "y (m)")
+            .line("reference", Color::Black, circle_points)
+            .line("quadrotor", Color::Blue, tracking.path.iter().copied())
+            .legend(Corner::UpperRight)
+            .equal_axes(),
+    )?;
+    let settling = |points: &[(f64, f64)]| -> Vec<(f64, f64)> {
+        points.iter().copied().take_while(|&(time, _)| time <= 6.0).collect()
+    };
+    options.save(
+        "quadrotor_errors",
+        &Figure::new("time (s)", "position error (m)")
+            .line("", Color::Blue, settling(&tracking.position_error))
+            .panel("attitude error (rad)")
+            .line("", Color::Blue, settling(&tracking.attitude_error))
+            .panel("thrust (N)")
+            .line("", Color::Blue, settling(&tracking.thrust))
+            .limit("limit", MAX_THRUST)
+            .legend(Corner::UpperRight),
+    )?;
+    Ok(())
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let options = Options::from_env()?;
     let inertia = Matrix3::from_diagonal(&Vector3::from(PRINCIPAL_INERTIA));
     let inverse_inertia = inertia.try_inverse().ok_or("the inertia should be invertible")?;
     let gravity = Vector3::new(0.0, 0.0, -GRAVITY);
@@ -280,6 +319,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         "while tracking (last 10 s): worst position error {:.2e} m, worst attitude error {:.2e} rad",
         tracking.worst_position, tracking.worst_attitude
     );
+    save_figures(options, &tracking)?;
+
     check(
         tracking.worst_position < POSITION_BOUND,
         "the quadrotor should track the circle within 1 mm",

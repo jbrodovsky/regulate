@@ -1,0 +1,27 @@
+[package]
+name = "regulate-examples"
+description = "Worked examples for regulate: one per controller, and longer ones that combine them, with figures."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# Never published: plotting and simulation dependencies stay out of the core crate's tree.
+publish = false
+
+[features]
+default = ["std"]
+# The harness, the figures and every module but `dc_motor`. Without it the crate is `no_std`: the
+# motor and its design alone, as the firmware in `firmware/` and `motor-drive/` compiles them.
+std = ["regulate/std", "dep:nalgebra", "dep:num-traits", "dep:plotters"]
+
+[dependencies]
+regulate = { path = "../regulate", default-features = false }
+nalgebra = { version = "0.35", optional = true }
+# f64 to pixel counts, without `as` (figure).
+num-traits = { version = "0.2", optional = true }
+plotters = { version = "0.3", default-features = false, features = ["svg_backend", "line_series"], optional = true }
+
+[lints]
+workspace = true

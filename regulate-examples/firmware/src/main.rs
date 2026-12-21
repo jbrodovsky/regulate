@@ -1,7 +1,7 @@
 //! The DC motor speed loop on a Cortex-M4F, in `f32`, reporting over semihosting.
 //!
 //! This is the `dc_motor_speed` example's 300 rad/s step with the supply limit inside the
-//! controller, as firmware. A [`Pid<f32>`] closes the loop around a [`DcMotor<f32>`] that the
+//! controller, as firmware. A [`Pid<f32>`] closes the loop around the same motor in `f32`, which the
 //! microcontroller simulates itself; on real hardware the speed would come from an encoder and the
 //! command would set a PWM duty cycle, and those two lines are all that change. The binary prints
 //! a `row` line every 50 ms, computes the step-response metrics from a fixed buffer (no
@@ -18,9 +18,11 @@
 use core::fmt::{self, Write};
 
 use regulate::metrics::{StepConfig, step_metrics};
-use regulate::pid::{Gains, Pid};
-use regulate::plants::{DcMotor, Plant, rk4_step};
+use regulate::pid::Pid;
+use regulate::plants::Plant;
 use regulate::{ControlError, Controller, OutputLimits};
+use regulate_examples::dc_motor::HOBBY_MOTOR_F32;
+use regulate_examples::hold;
 
 /// The controller's period $\Delta t$, in seconds: a 1 kHz loop.
 const TIME_STEP: f32 = 1e-3;
@@ -38,17 +40,6 @@ const SETPOINT: f32 = 300.0;
 const CLOSED_LOOP_TIME_CONSTANT: f32 = 0.02;
 /// The largest steady-state error accepted, in rad/s.
 const SETTLED: f32 = 0.01;
-
-/// Rotor inertia $J$, in kg·m².
-const INERTIA: f32 = 2e-5;
-/// Viscous friction $b$, in N·m·s.
-const FRICTION: f32 = 1e-5;
-/// Torque and back-EMF constant $K_t$, in N·m/A.
-const MOTOR_CONSTANT: f32 = 0.02;
-/// Armature resistance $R$, in ohms.
-const RESISTANCE: f32 = 2.0;
-/// Armature inductance $L$, in henries.
-const INDUCTANCE: f32 = 1e-3;
 
 /// The largest difference allowed between a target run's numbers and the host's.
 #[cfg(not(target_os = "none"))]
@@ -104,32 +95,13 @@ struct Totals {
     ticks: f64,
 }
 
-/// Designs PI gains that cancel the motor's mechanical pole, as in the desktop example.
-///
-/// ```math
-/// \tau_m = \frac{J R}{R b + K_t^2}, \qquad
-/// k_p = \frac{\tau_m}{K \tau_{cl}}, \qquad
-/// k_i = \frac{k_p}{\tau_m}
-/// ```
-fn pi_gains(motor: &DcMotor<f32>) -> Result<Gains<f32>, ControlError> {
-    let mechanical_time_constant = INERTIA * RESISTANCE / (RESISTANCE * FRICTION + MOTOR_CONSTANT * MOTOR_CONSTANT);
-    let proportional_gain = mechanical_time_constant / (motor.dc_gain() * CLOSED_LOOP_TIME_CONSTANT);
-    let integral_gain = proportional_gain / mechanical_time_constant;
-    Gains::parallel(proportional_gain, integral_gain, 0.0)
-}
-
-/// Integrates the simulated motor over one control period with the voltage held.
-fn hold(motor: &DcMotor<f32>, state: [f32; 2], voltage: f32) -> [f32; 2] {
-    let substep = TIME_STEP / f32::from(PLANT_SUBSTEPS);
-    (0..PLANT_SUBSTEPS).fold(state, |state, _| rk4_step(motor, &state, voltage, substep))
-}
-
 // --8<-- [start:loop]
 /// Runs the step, writing a `row` line (period, speed, voltage) every [`ROW_EVERY`] periods and
 /// then a `metrics` line (rise time, overshoot, settling time, steady-state error).
 fn run(out: &mut impl Write, clock: &mut impl Clock) -> Result<Totals, Failure> {
-    let motor = DcMotor::new(INERTIA, FRICTION, MOTOR_CONSTANT, RESISTANCE, INDUCTANCE)?;
-    let mut controller = Pid::new(pi_gains(&motor)?, OutputLimits::symmetric(SUPPLY_VOLTAGE)?);
+    let motor = HOBBY_MOTOR_F32.plant()?;
+    let gains = HOBBY_MOTOR_F32.pi_gains(CLOSED_LOOP_TIME_CONSTANT)?;
+    let mut controller = Pid::new(gains, OutputLimits::symmetric(SUPPLY_VOLTAGE)?);
     let mut times = [0.0_f32; SAMPLES];
     let mut speeds = [0.0_f32; SAMPLES];
     let mut state = [0.0_f32; 2];
@@ -141,7 +113,7 @@ fn run(out: &mut impl Write, clock: &mut impl Clock) -> Result<Totals, Failure> 
         let voltage = controller.update(&SETPOINT, &speed, TIME_STEP)?;
         let end = clock.now();
         // On hardware: set the PWM duty cycle to voltage / SUPPLY_VOLTAGE.
-        state = hold(&motor, state, voltage);
+        state = hold(&motor, &state, voltage, TIME_STEP, PLANT_SUBSTEPS);
         totals.updates = totals.updates.saturating_add(1);
         totals.ticks += f64::from(clock.ticks(start, end));
         *time = f32::from(period) * TIME_STEP;
