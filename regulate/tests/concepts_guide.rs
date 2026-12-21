@@ -1,7 +1,7 @@
 //! The snippets shown on the user guide's "Concepts" pages, compiled and tested.
 //!
-//! Each region between `--8<--` markers is the body of a function that returns
-//! `Result<(), ControlError>`.
+//! The regions between `--8<--` markers are the snippets. Those that can fail sit in functions that
+//! return `Result`, and the tests check what they return.
 
 #![cfg(any(feature = "std", feature = "libm"))]
 

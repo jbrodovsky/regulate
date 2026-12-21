@@ -225,7 +225,8 @@ The board part is the wiring around it, on [Embassy](https://embassy.dev):
 
 What it does about faults:
 
-- **The motor is off until the button is pressed,** and after every restart.
+- **The motor is off until the button is pressed,** and after every restart. During a reset the chip's
+  pins float, so the bridge's inputs need pull-down resistors, on the bridge or added.
 - **A stall, an unplugged encoder or one wired backwards** all look alike: full voltage, and no movement in that
   direction. After 200 ms of that the motor goes off, until the button acknowledges it.
 - **A controller error** turns the motor off as well.

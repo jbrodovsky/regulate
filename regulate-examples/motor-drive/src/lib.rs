@@ -372,8 +372,7 @@ impl Drive {
 
 /// The telemetry of one moment: `run 300 rad/s 6306 mV`.
 ///
-/// The numbers are whole, because formatting an `f32` takes longer on the chip than the control
-/// period leaves.
+/// The numbers are whole: integers are quicker to format than an `f32`, and take less flash.
 impl fmt::Display for Drive {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.mode {
