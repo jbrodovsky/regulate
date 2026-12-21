@@ -1267,8 +1267,14 @@ impl<T: Real + RealField, const N: usize, const M: usize> Controller for StateFe
 /// \qquad u_k = \operatorname{sat}\left(-K_x x_k - K_z z_k\right)
 /// ```
 ///
-/// Anti-windup: the integrator holds while any input channel saturates. The plant must have no
-/// feedthrough ($D = 0$).
+/// Anti-windup is conditional integration. With $v_k$ the command before saturation and
+/// $e_k = y_{r,k} - C x_k$, integrating the error would move the command by
+/// $\Delta v_k = -K_z e_k$. The integrator holds only when no input can follow that: every
+/// channel $j$ the step would move is at a limit and would be pushed further past it,
+/// $(v_{k,j} - u_{k,j}) \Delta v_{k,j} > 0$. Otherwise it integrates. So it stops winding up
+/// against a limit, keeps working through the inputs that are still free when only some
+/// saturate, and unwinds as soon as the error turns: a spell of setpoints the plant cannot reach
+/// is always recovered from. The plant must have no feedthrough ($D = 0$).
 ///
 /// # Examples
 ///
@@ -1478,8 +1484,18 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contro
     /// Computes $u_k = \operatorname{sat}(-K_x x_k - K_z z_k)$, then integrates the output error.
     ///
     /// ```math
-    /// z_{k+1} = \begin{cases} z_k + (y_{r,k} - C x_k) & \text{no channel saturated} \\ z_k & \text{otherwise} \end{cases}
+    /// z_{k+1} = \begin{cases}
+    /// z_k & (v_{k,j} - u_{k,j}) \, \Delta v_{k,j} > 0
+    ///       \text{ for every channel } j \text{ with } \Delta v_{k,j} \ne 0 \\
+    /// z_k + e_k & \text{otherwise}
+    /// \end{cases}
+    /// \qquad e_k = y_{r,k} - C x_k, \quad \Delta v_k = -K_z e_k
     /// ```
+    ///
+    /// Here $v_k$ is the command before saturation, so $v_k - u_k$ is zero on every channel inside
+    /// its limits, and $\Delta v_k$ is how the step would move $v$. The integrator holds only when
+    /// every channel the step would move is pushed further past a limit; a step that moves no
+    /// channel is integrated.
     ///
     /// # Arguments
     ///
@@ -1504,9 +1520,14 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contro
     /// # use regulate::linear::{DiscreteStateSpace, Lqi};
     /// # use regulate::{ControlError, Controller, OutputLimits};
     /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
-    /// let mut controller = Lqi::new(&plant, &Matrix1::new(1.0), &Matrix1::new(1.0), &Matrix1::new(1.0), [OutputLimits::symmetric(5.0)?])?;
+    /// let mut controller = Lqi::new(&plant, &Matrix1::new(1.0), &Matrix1::new(1.0), &Matrix1::new(1.0), [OutputLimits::symmetric(0.5)?])?;
     /// controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1)?;
     /// assert_eq!(controller.integral(), &Vector1::new(1.0));
+    /// // At the upper limit: an error that asks for more is held, one that asks for less is not.
+    /// assert_eq!(controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1)?, Vector1::new(0.5));
+    /// assert_eq!(controller.integral(), &Vector1::new(1.0));
+    /// controller.update(&Vector1::new(-0.25), &Vector1::new(0.0), 0.1)?;
+    /// assert_eq!(controller.integral(), &Vector1::new(0.75));
     /// # Ok::<(), ControlError>(())
     /// ```
     fn update(
@@ -1518,10 +1539,30 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contro
         check_time_step(time_step)?;
         check_finite(setpoint)?;
         check_finite(measurement)?;
-        let mut command = -(self.state_gain * measurement) - self.integral_gain * self.integral;
-        check_finite(&command)?;
-        if !saturate(&mut command, &self.limits) {
-            self.integral += setpoint - self.output_matrix * measurement;
+        let unsaturated = -(self.state_gain * measurement) - self.integral_gain * self.integral;
+        check_finite(&unsaturated)?;
+        let mut command = unsaturated;
+        saturate(&mut command, &self.limits);
+        // v - u: how far the law's command is past the limits, zero on a channel inside them.
+        let excess = unsaturated - command;
+        let output_error = setpoint - self.output_matrix * measurement;
+        // -K_z e: how integrating this error would move the unsaturated command.
+        let command_change = -(self.integral_gain * output_error);
+        // Hold only if the step pushes some channel further past its limit and moves no channel
+        // that is free to follow it (inside its limits, or coming back from one).
+        let mut pushes_past_a_limit = false;
+        let mut moves_a_free_channel = false;
+        for (channel_excess, channel_change) in excess.iter().zip(command_change.iter()) {
+            if *channel_excess * *channel_change > T::ZERO {
+                pushes_past_a_limit = true;
+            } else if *channel_change != T::ZERO {
+                moves_a_free_channel = true;
+            }
+        }
+        if moves_a_free_channel || !pushes_past_a_limit {
+            let integral = self.integral + output_error;
+            check_finite(&integral)?;
+            self.integral = integral;
         }
         Ok(command)
     }
@@ -1796,6 +1837,83 @@ mod tests {
         let command = controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1).unwrap();
         assert_eq!(command, Vector1::new(1e-3));
         assert_eq!(controller.integral(), &Vector1::new(1.0));
+    }
+
+    #[test]
+    fn lqi_unwinds_its_integrator_when_the_error_opposes_the_saturation() {
+        let limits = [OutputLimits::symmetric(1e-3).unwrap()];
+        let one = Matrix1::new(1.0);
+        let mut controller = Lqi::new(&lag(), &one, &one, &one, limits).unwrap();
+        controller.update(&Vector1::new(1.0), &Vector1::new(0.0), 0.1).unwrap();
+        // Held at the upper limit by the integrator alone, with the setpoint now below the output.
+        let command = controller
+            .update(&Vector1::new(-0.25), &Vector1::new(0.0), 0.1)
+            .unwrap();
+        assert_eq!(command, Vector1::new(1e-3));
+        assert_eq!(controller.integral(), &Vector1::new(0.75));
+        // At the lower limit the directions mirror: a negative error holds, a positive one unwinds.
+        controller.update(&Vector1::new(-5.0), &Vector1::new(0.0), 0.1).unwrap();
+        assert_eq!(controller.integral(), &Vector1::new(-4.25));
+        let command = controller.update(&Vector1::new(-1.0), &Vector1::new(0.0), 0.1).unwrap();
+        assert_eq!(command, Vector1::new(-1e-3));
+        assert_eq!(controller.integral(), &Vector1::new(-4.25));
+        controller.update(&Vector1::new(0.25), &Vector1::new(0.0), 0.1).unwrap();
+        assert_eq!(controller.integral(), &Vector1::new(-4.0));
+    }
+
+    /// Issue #73: one unreachable setpoint sample used to hold the command at the limit forever.
+    #[test]
+    fn lqi_recovers_from_an_unreachable_setpoint() {
+        let plant = lag();
+        let limits = [OutputLimits::symmetric(1.0).unwrap()];
+        let mut controller = Lqi::new(
+            &plant,
+            &Matrix1::new(1.0),
+            &Matrix1::new(0.1),
+            &Matrix1::new(1.0),
+            limits,
+        )
+        .unwrap();
+        let mut state = Vector1::new(0.0);
+        for step in 0..5000 {
+            let setpoint = if step == 0 { 1000.0 } else { 0.5 };
+            let input = controller.update(&Vector1::new(setpoint), &state, 0.1).unwrap();
+            state = plant.next_state(&state, &input).unwrap();
+        }
+        assert!((state[0] - 0.5).abs() < 1e-6);
+    }
+
+    /// Two inputs drive one output and only the first saturates: the hold looks at the whole
+    /// command, and the loop still comes back.
+    #[test]
+    fn lqi_recovers_with_one_of_two_inputs_saturated() {
+        let plant = DiscreteStateSpace::new(
+            Matrix1::new(0.9),
+            Matrix1x2::new(0.1, 0.05),
+            Matrix1::new(1.0),
+            Matrix1x2::new(0.0, 0.0),
+            0.1,
+        )
+        .unwrap();
+        let limits = [
+            OutputLimits::symmetric(0.2).unwrap(),
+            OutputLimits::symmetric(10.0).unwrap(),
+        ];
+        let mut controller = Lqi::new(
+            &plant,
+            &Matrix1::new(1.0),
+            &Matrix1::new(0.1),
+            &Matrix2::identity(),
+            limits,
+        )
+        .unwrap();
+        let mut state = Vector1::new(0.0);
+        for step in 0..5000 {
+            let setpoint = if step < 20 { 500.0 } else { 0.5 };
+            let input = controller.update(&Vector1::new(setpoint), &state, 0.1).unwrap();
+            state = plant.next_state(&state, &input).unwrap();
+        }
+        assert!((state[0] - 0.5).abs() < 1e-6);
     }
 
     #[test]

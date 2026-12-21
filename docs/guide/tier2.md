@@ -35,8 +35,15 @@ $u = \operatorname{sat}(-K (x - x_r))$, with one `OutputLimits` per input.
 
 Pure state feedback leaves a steady-state error under constant disturbances. `linear::Lqi`
 adds an integrator of the output error, $z_{k+1} = z_k + (y_r - C x_k)$, designs LQR on the
-augmented state $[x; z]$, and runs $u = \operatorname{sat}(-K_x x - K_z z)$. The integrator holds
-while any input saturates.
+augmented state $[x; z]$, and runs $u = \operatorname{sat}(-K_x x - K_z z)$.
+
+Anti-windup is conditional integration, as in `Pid`. With $v$ the command before saturation and
+$e = y_r - C x$, integrating the error would move the command by $\Delta v = -K_z e$. The
+integrator holds only when no input can follow that: every channel $j$ the step would move is at
+a limit and would be pushed further past it, $(v_j - u_j) \Delta v_j > 0$. It integrates
+otherwise. So it keeps working through the inputs that are still free when only some saturate, it
+unwinds as soon as the error turns, and the loop always comes back from a setpoint the plant
+could not reach.
 
 `Lqi::new(plant, Q_x, Q_z, R, limits)` takes the state weight $Q_x$ ($N \times N$) and the
 integrator weight $Q_z$ ($P \times P$) separately, so the cost is

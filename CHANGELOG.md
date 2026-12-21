@@ -8,6 +8,18 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `linear::Lqi` no longer latches at an output limit (#73). Its integrator held whenever any
+  input saturated, whichever way the error pointed, so once the integrator alone kept the command
+  past a limit it could never unwind: one unreachable setpoint sample left the command at the
+  limit forever. The hold is now directional, as in `Pid`: with $\Delta v_k = -K_z e_k$ the
+  change the step would make to the command, the integrator holds only when every channel the
+  step would move is pushed further past a limit, $(v_{k,j} - u_{k,j}) \Delta v_{k,j} > 0$, and
+  integrates otherwise. With several inputs it therefore keeps integrating while only some of
+  them saturate, where it used to stop and leave a steady-state error. Loops that never saturate
+  are unchanged.
+
 ## [0.6.0] - 2026-12-14
 
 Thrust-vectored pose control from generic blocks: a translational force law and pointing
