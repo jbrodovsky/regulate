@@ -3,6 +3,8 @@
 //! Each region between `--8<--` markers is the body of a function that returns
 //! `Result<(), ControlError>`.
 
+#![cfg(any(feature = "std", feature = "libm"))]
+
 use regulate::linear::ContinuousStateSpace;
 use regulate::metrics::{StepConfig, StepMetrics, step_metrics};
 use regulate::pid::{Gains, Pid};
