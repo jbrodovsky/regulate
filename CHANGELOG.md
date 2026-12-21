@@ -22,6 +22,16 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Documentation
 
+- The user guide is reorganized around tasks instead of tiers: Getting started, Concepts, a page per
+  controller, and worked examples. Every controller has a runnable example with plots. The old
+  `/guide/tier1/`, `/guide/tier2/` and `/guide/tier3/` pages are gone; their text moved to the
+  controller pages.
+- New worked examples: a cart-pole, an aircraft's pitch axis and a furnace, next to the DC motor and
+  the quadrotor.
+- Examples moved from `regulate/examples` to the unpublished `regulate-examples` crate, so they run
+  with `cargo run -p regulate-examples --example <name>`. `regulate-firmware` moved with them.
+- `regulate-motor-drive`: the speed loop as firmware for a Nucleo-F446RE with an encoder and an
+  H-bridge. It is built and tested in CI, but has not been run on hardware.
 - Brand pass: a logo, a README banner (light and dark) with badges, and a user guide restyled in
   the crate's accent colour, in a look shared with its companion crates.
 - Each controller in the user guide opens with a short theory section (the problem, the

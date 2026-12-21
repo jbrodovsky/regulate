@@ -33,15 +33,15 @@ clippy-default:
 # do not unify extra features in; `bare-metal` lints the firmware for the target.
 # clippy (no_std)
 clippy-no-std:
-    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --all-targets --no-default-features
+    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --all-targets --no-default-features
 
 # clippy (no_std + alloc)
 clippy-no-std-alloc:
-    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --all-targets --no-default-features --features alloc
+    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --all-targets --no-default-features --features alloc
 
 # clippy (no_std + libm)
 clippy-no-std-libm:
-    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --all-targets --no-default-features --features libm
+    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --all-targets --no-default-features --features libm
 
 # clippy (serde)
 clippy-serde:
@@ -99,7 +99,9 @@ bare-metal:
     cargo build -p regulate --no-default-features --features libm,serde --target thumbv7em-none-eabihf
     cargo clippy -p regulate-firmware --target thumbv7em-none-eabihf
     cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
-    size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware
+    cargo clippy -p regulate-motor-drive --target thumbv7em-none-eabihf
+    cargo build --profile firmware -p regulate-motor-drive --target thumbv7em-none-eabihf
+    size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware target/thumbv7em-none-eabihf/firmware/regulate-motor-drive
 
 # Needs `qemu-system-arm` (Debian and Ubuntu: `sudo apt install qemu-system-arm`).
 # PID firmware under QEMU (Cortex-M4F), checked against the same loop on the host.

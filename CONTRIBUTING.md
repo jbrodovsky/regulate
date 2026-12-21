@@ -15,8 +15,10 @@ open an issue first so we can agree on the shape before you write the code.
   a bug.
 - **Propose a feature or controller**, using the feature request form. Equations are welcome.
 - **Improve the docs**: the rustdoc, or the user guide in [`docs/`](docs/).
-- **Add a worked example** from a new domain. Examples that reuse the same
+- **Add a worked example** from a new domain, in `regulate-examples`. Examples that reuse the same
   building blocks are the best demonstration of the thesis.
+  [AGENTS.md § Examples and the user guide](AGENTS.md#examples-and-the-user-guide) has the
+  conventions.
 - **Send a pull request** for an open issue.
 
 For security vulnerabilities, follow [SECURITY.md](SECURITY.md) and don't open a public issue.
@@ -30,7 +32,7 @@ For security vulnerabilities, follow [SECURITY.md](SECURITY.md) and don't open a
   other version will disagree with CI.
 - **[just](https://github.com/casey/just)** runs the task recipes in the [`justfile`](justfile).
 - **[uv](https://docs.astral.sh/uv/)** builds the MkDocs user guide (`just user-guide`). Preview
-  it with `uvx --with-requirements docs/requirements.txt mkdocs serve`.
+  it with `just serve`.
 - **[cargo-tarpaulin](https://github.com/xd009642/tarpaulin)** measures coverage
   (`just coverage`): `cargo install cargo-tarpaulin`.
 
@@ -49,11 +51,12 @@ just ci
 | `fmt`        | `rustfmt` formatting (fix with `just fmt-fix`)                         |
 | `clippy`     | clippy across the feature matrix: default, `no_std`, `+alloc`, `+libm` |
 | `test`       | unit tests, property tests and doctests                                |
+| `examples`   | every example runs and stays within the bounds it states               |
 | `coverage`   | line coverage of the core with cargo-tarpaulin, at least 90%           |
 | `rustdoc`    | `cargo doc` with every rustdoc lint denied                             |
 | `doc-lint`   | `cargo xtask doc-lint`: every public item follows the doc template     |
 | `user-guide` | strict MkDocs build of the user guide                                  |
-| `bare-metal` | the core builds for `thumbv7em-none-eabihf`, so any `std` use fails    |
+| `bare-metal` | the core and both example firmwares build for `thumbv7em-none-eabihf`  |
 
 Every warning is an error, both locally and in CI. Run `just` with no arguments to list all
 recipes, so you can run one job at a time.

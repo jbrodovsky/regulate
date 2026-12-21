@@ -26,9 +26,10 @@ use syn::{
 };
 
 /// Library crates whose public API `doc-lint` checks: (crate name, root file under the workspace).
-const CRATES: [(&str, &str); 2] = [
+const CRATES: [(&str, &str); 3] = [
     ("regulate", "regulate/src/lib.rs"),
     ("regulate_examples", "regulate-examples/src/lib.rs"),
+    ("motor_drive", "regulate-examples/motor-drive/src/lib.rs"),
 ];
 
 /// Crates allowed to appear in `regulate`'s public API (design.md decision 16). nalgebra is

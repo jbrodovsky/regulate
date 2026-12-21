@@ -48,11 +48,11 @@ jobs:
           # from the no_std rows, where their dependencies on the core would hide which features
           # each row turns on.
           - name: no_std
-            flags: --exclude regulate-examples --exclude regulate-firmware --no-default-features
+            flags: --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --no-default-features
           - name: no_std + alloc
-            flags: --exclude regulate-examples --exclude regulate-firmware --no-default-features --features alloc
+            flags: --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --no-default-features --features alloc
           - name: no_std + libm
-            flags: --exclude regulate-examples --exclude regulate-firmware --no-default-features --features libm
+            flags: --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --no-default-features --features libm
           - name: serde
             flags: --features serde
     steps:
@@ -193,8 +193,11 @@ jobs:
       # host half.
       - run: cargo clippy -p regulate-firmware --target thumbv7em-none-eabihf
       - run: cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
+      # The Nucleo motor drive. No CI job has the board, so building it is the check on main.rs.
+      - run: cargo clippy -p regulate-motor-drive --target thumbv7em-none-eabihf
+      - run: cargo build --profile firmware -p regulate-motor-drive --target thumbv7em-none-eabihf
       - name: Footprint (flash is .vector_table + .text + .rodata + .data, RAM is .data + .bss + stack)
-        run: size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware
+        run: size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware target/thumbv7em-none-eabihf/firmware/regulate-motor-drive
 
   qemu:
     name: PID firmware under QEMU (Cortex-M4F)

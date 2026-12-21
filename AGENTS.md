@@ -14,6 +14,23 @@
 - Read the README for project philosophy and design guide
 - I prefer larger rust modules in single *.rs files. Only move to folder-based modules when it makes sense that we'll have several sub-modules
 
+## Examples and the user guide
+
+- Examples live in `regulate-examples`, which is never published, so they add no dependencies to
+  the core. Plants shared by several examples go in `src/`, one file each, and the harness and
+  figures are in `src/harness.rs` and `src/figure.rs`.
+- Every controller has a basic example (`examples/<name>.rs`) and a page
+  (`docs/controllers/<name>.md`) with the sections Theory, In regulate and Example. Worked examples
+  go in `docs/examples/`: the system's equations, the design, results, and where it breaks.
+- Code on a page comes from code that is compiled, with `--8<--` snippets. Never paste it.
+- Every number on a page comes from a run. An example ends in `check` calls that fail if a claim stops being
+  true.
+- Plots are drawn by the example with `--figure` and committed. `just figures` redraws them all, and
+  a diff means behaviour changed. Black is the setpoint, blue the design shown, orange and green
+  comparisons, red a limit, grey raw measurements.
+- A new page needs a `nav` entry in `mkdocs.yml` and a row in the tables of
+  `docs/controllers/index.md` and `docs/examples/index.md`.
+
 ## Doc comments
 
 Every public item is documented in one shape, in this order, leaving out sections that don't

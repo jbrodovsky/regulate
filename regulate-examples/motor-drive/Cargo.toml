@@ -1,0 +1,41 @@
+[package]
+name = "regulate-motor-drive"
+description = "A DC motor speed drive for the Nucleo-F446RE: a quadrature encoder, an H-bridge, a PI loop and Embassy."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# An example, never published.
+publish = false
+
+[lib]
+name = "motor_drive"
+
+[[bin]]
+name = "regulate-motor-drive"
+test = false
+bench = false
+
+[dependencies]
+# Checked conversions between floats and integers, without `std`.
+num-traits = { version = "0.2", default-features = false }
+regulate = { path = "../../regulate", default-features = false }
+# Without `std` the examples crate is only the motor and its design.
+regulate-examples = { path = "..", default-features = false }
+
+# The board: Embassy's STM32 drivers, its executor and its clock. Another STM32 needs only its own
+# feature name here, its memory.x, and its pins in src/main.rs.
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread"] }
+embassy-stm32 = { version = "0.6", default-features = false, features = ["rt", "stm32f446re", "time-driver-tim2"] }
+# 1 kHz divides the 16 MHz clock exactly, and is the control rate. The default, 32,768 Hz, does not.
+embassy-time = { version = "0.5", features = ["tick-hz-1_000"] }
+# A `static` that is filled once at run time: the executor lives in one.
+static_cell = "2.1"
+
+[lints]
+workspace = true

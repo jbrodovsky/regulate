@@ -63,10 +63,12 @@ fn main() -> Result<(), ControlError> {
 }
 ```
 
-The [examples](https://jbrodovsky.github.io/regulate/examples/) close the same loop around a
-full DC motor model, on the desktop (`cargo run -p regulate --example dc_motor_speed`) and as
-`no_std` firmware on a Cortex-M4F, then cascade a position loop over it
-(`cargo run -p regulate --example dc_motor_position`).
+The [user guide](https://jbrodovsky.github.io/regulate/) has a
+[page per controller](https://jbrodovsky.github.io/regulate/controllers/), each with the theory in
+brief and a small example with plots
+(`cargo run -p regulate-examples --example pid`). Its
+[worked examples](https://jbrodovsky.github.io/regulate/examples/) are longer: a DC motor, on the
+desktop and as `no_std` firmware, a cart-pole, a quadrotor, an aircraft's pitch axis and a furnace.
 
 ## Scope and non-goals
 
@@ -118,8 +120,7 @@ pub trait Controller {
 
 ```
 regulate/           core: controllers, structures, plants, metrics, ControlError (no_std)
-regulate/examples/  desktop examples
-regulate-firmware/  the PID example as no_std firmware for a Cortex-M4F (unpublished)
+regulate-examples/  worked examples, their figures and two firmware builds (unpublished)
 xtask/              repository tooling (`cargo xtask doc-lint`)
 docs/               user guide (MkDocs); docs/design.md records design decisions
 ```
@@ -184,8 +185,7 @@ Every controller merges only with evidence that it does what its equation says.
 
 ```
 regulate/           core crate (no_std): controllers, structures, plants, metrics, ControlError
-regulate/examples/  desktop examples
-regulate-firmware/  the PID example as no_std firmware for a Cortex-M4F (unpublished)
+regulate-examples/  worked examples, their figures and two firmware builds (unpublished)
 xtask/              repository tooling (`cargo xtask doc-lint`)
 docs/               user guide (MkDocs); docs/design.md records design decisions
 mkdocs.yml          docs site config

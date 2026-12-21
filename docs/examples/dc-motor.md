@@ -189,4 +189,57 @@ cargo run --release -p regulate-firmware -- --compare target/firmware-qemu.txt
 `just qemu` does all of this. The CI job `qemu` runs it on every pull request and prints the
 instructions per update.
 
+## A drive for a real board
 
+`regulate-motor-drive` runs the loop on a motor instead of a simulation: a Nucleo-F446RE, an H-bridge
+with one PWM input per direction (such as a DRV8871), and a 12 V motor with a 512-line quadrature
+encoder.
+
+!!! warning "Not run on hardware yet"
+    CI builds this firmware for the chip and tests the drive's logic on the host against a simulated
+    motor. Nobody has run it on a board. Expect to check the wiring and the timing yourself, and
+    start with a current-limited supply. The gains belong to the example's motor: put your own
+    motor's parameters in `HOBBY_MOTOR_F32`.
+
+| Signal | Nucleo pin | Goes to |
+|---|---|---|
+| Forward PWM, 20 kHz | D12 (PA6) | bridge input 1 |
+| Reverse PWM, 20 kHz | D11 (PA7) | bridge input 2 |
+| Encoder A and B | D7 (PA8), D8 (PA9) | encoder outputs, at 3.3 V |
+| Ground | GND | bridge, encoder and supply ground |
+| Start and stop | blue button | on the board |
+| Telemetry, 115200 baud | USB | on the board |
+
+The drive itself knows nothing about the board. Each period it takes an encoder count and returns
+duty cycles:
+
+```rust
+--8<-- "regulate-examples/motor-drive/src/lib.rs:step"
+```
+
+The board part is the wiring around it, on [Embassy](https://embassy.dev):
+
+```rust
+--8<-- "regulate-examples/motor-drive/src/main.rs:firmware"
+```
+
+What it does about faults:
+
+- **The motor is off until the button is pressed,** and after every restart.
+- **A stall, an unplugged encoder or one wired backwards** all look alike: full voltage, and no movement in that
+  direction. After 200 ms of that the motor goes off, until the button acknowledges it.
+- **A controller error** turns the motor off as well.
+- **If the loop stops,** a watchdog restarts the chip after 20 ms.
+
+Telemetry goes out one byte per period. A whole line takes 3 ms at 115200 baud, and waiting for it would
+stop the loop for three periods.
+
+```sh
+cargo test -p regulate-motor-drive   # the logic, on a simulated motor
+cargo run -p regulate-motor-drive    # what the telemetry looks like, with a blocked shaft at 1 s
+cargo build --profile firmware -p regulate-motor-drive --target thumbv7em-none-eabihf
+probe-rs run --chip STM32F446RETx target/thumbv7em-none-eabihf/firmware/regulate-motor-drive
+```
+
+The firmware takes about 11 KB of flash and 0.4 KB of static RAM. Build the two firmwares with separate
+commands, as above: together, Cargo would give the emulated one the STM32's interrupt table.

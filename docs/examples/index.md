@@ -12,7 +12,7 @@ result leaves its bounds. CI runs them all.
 
 - [Example harness](harness.md): the closed-loop simulation, metrics and figures the others share.
 - [DC motor](dc-motor.md): speed and position control, anti-windup, bumpless transfer, and the same
-  loop as firmware for an emulated Cortex-M4 and a Nucleo board.
+  loop as firmware for an emulated Cortex-M4 and for a Nucleo board.
 - [Cart-pole](cart-pole.md): an unstable plant under pole placement, LQR and LQI, on a track that
   tilts, and balancing on noisy sensors.
 - [Quadrotor](quadrotor.md): thrust vectoring along a circle, wired from three generic blocks.

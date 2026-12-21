@@ -1,5 +1,5 @@
 [workspace]
-members = ["regulate", "regulate-examples", "regulate-examples/firmware", "xtask"]
+members = ["regulate", "regulate-examples", "regulate-examples/firmware", "regulate-examples/motor-drive", "xtask"]
 resolver = "3"
 
 [workspace.package]

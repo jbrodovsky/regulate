@@ -6,8 +6,8 @@ the two crates are meant to feel like one stack.
 
 ## Resolved
 
-1. **Workspace shape:** one `no_std` core crate (`regulate`) and `xtask` for repository
-   tooling, with the same lint policy, doc-comment template, CI jobs and `justfile` as
+1. **Workspace shape:** one `no_std` core crate (`regulate`), an unpublished examples crate
+   (decision 22) and `xtask` for repository tooling, with the same lint policy, doc-comment template, CI jobs and `justfile` as
    `estimate`. There is no separate simulator crate (dropped 2026-12-12): plant models and
    step-response metrics live in the core as `regulate::plants` and `regulate::metrics`,
    generic over `Real` and allocation-free like everything else. Users implement
@@ -173,6 +173,13 @@ the two crates are meant to feel like one stack.
       `PoseReference` generic over its trait, plus a type parameter on the controllers and
       `PointingFrame`, all inside `geometric.rs`.
     - Revisit when the Lie-groups crate exists, before 1.0, since the change is breaking.
+22. **Examples crate:** worked examples, their plants and their figures live in
+    `regulate-examples`, which is never published, as in `estimate`. This keeps plotting, seeded
+    noise and the `estimate` dependency of the LQG examples out of the core's manifest, dev
+    dependencies included. Both firmwares are members of the workspace under it:
+    `regulate-examples/firmware`, which QEMU runs in CI, and `regulate-examples/motor-drive`, for a
+    Nucleo-F446RE, which CI can only build. Figures are committed as SVG, drawn by the examples
+    themselves, so a diff shows a change in behavior.
 
 ## Open
 

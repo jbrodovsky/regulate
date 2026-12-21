@@ -1,5 +1,4 @@
-//! An electric furnace that loses heat by convection and radiation: the plant of the furnace
-//! example.
+//! An electric furnace that loses heat by convection and radiation, for the furnace example.
 //!
 //! # Examples
 //!
