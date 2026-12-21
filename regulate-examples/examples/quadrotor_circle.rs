@@ -27,12 +27,13 @@ use std::error::Error;
 
 use nalgebra::{Matrix3, UnitQuaternion, Vector3};
 use regulate::geometric::{
-    AttitudeController, AttitudeGains, AttitudeReference, AttitudeState, PointingFrame, PositionGains,
+    AttitudeController, AttitudeGains, AttitudeReference, PointingFrame, PoseState, PositionGains,
     TranslationController, TranslationReference, TranslationState, VectorDerivatives,
 };
 use regulate::{Controller, OutputLimits};
 use regulate_examples::figure::{Color, Corner, Figure};
 use regulate_examples::harness::{Options, check};
+use regulate_examples::rigid_body::RigidBody;
 
 /// The controller's period $\Delta t$, in seconds: both loops run at 1 kHz.
 const TIME_STEP: f64 = 1e-3;
@@ -145,7 +146,7 @@ impl Tracking {
     fn record(
         &mut self,
         step: u32,
-        quadrotor: &Quadrotor,
+        quadrotor: &PoseState<f64>,
         waypoint: &Waypoint,
         reference: &AttitudeReference<f64>,
         thrust: f64,
@@ -164,43 +165,6 @@ impl Tracking {
         if step.is_multiple_of(ROW_EVERY) {
             println!("{time:>4.0} s {position_error:>14.6} m {attitude_error:>12.6} rad {thrust:>8.3} N");
         }
-    }
-}
-
-/// The quadrotor as a rigid body that thrusts along body $+z$.
-///
-/// ```math
-/// m \ddot{x} = f R e_3 + m g, \qquad
-/// J \dot{\Omega} + \Omega \times J \Omega = M, \qquad
-/// \dot{R} = R \hat{\Omega}
-/// ```
-#[derive(Debug, Clone, Copy)]
-struct Quadrotor {
-    /// The position $x$, in metres.
-    position: Vector3<f64>,
-    /// The velocity $\dot{x}$, in m/s.
-    velocity: Vector3<f64>,
-    /// The attitude $R$ and body rate $\Omega$.
-    attitude: AttitudeState<f64>,
-}
-
-impl Quadrotor {
-    /// Advances the body by one period with the thrust $f$ and torque $M$ held.
-    ///
-    /// The translation is exact for the held acceleration $a$:
-    /// $x \leftarrow x + \dot{x} \Delta t + a \Delta t^2 / 2$, then $\dot{x} \leftarrow \dot{x} + a \Delta t$.
-    /// Semi-implicit Euler here would leave the velocity half a step behind, an offset the
-    /// velocity feedback turns into about 1 mm of position error on the circle. The rotation is
-    /// semi-implicit Euler: the body rate first, then the attitude from the new rate.
-    fn step(&mut self, thrust: f64, torque: &Vector3<f64>, inertia: &Matrix3<f64>, inverse_inertia: &Matrix3<f64>) {
-        let gravity = Vector3::new(0.0, 0.0, -GRAVITY);
-        let acceleration = self.attitude.attitude * Vector3::z() * (thrust / MASS) + gravity;
-        self.position += self.velocity * TIME_STEP + acceleration * (0.5 * TIME_STEP * TIME_STEP);
-        self.velocity += acceleration * TIME_STEP;
-        let rate = self.attitude.angular_velocity;
-        let angular_acceleration = inverse_inertia * (torque - rate.cross(&(inertia * rate)));
-        self.attitude.angular_velocity += angular_acceleration * TIME_STEP;
-        self.attitude.attitude *= UnitQuaternion::from_scaled_axis(self.attitude.angular_velocity * TIME_STEP);
     }
 }
 
@@ -238,7 +202,6 @@ fn save_figures(options: Options, tracking: &Tracking) -> std::io::Result<()> {
 fn main() -> Result<(), Box<dyn Error>> {
     let options = Options::from_env()?;
     let inertia = Matrix3::from_diagonal(&Vector3::from(PRINCIPAL_INERTIA));
-    let inverse_inertia = inertia.try_inverse().ok_or("the inertia should be invertible")?;
     let gravity = Vector3::new(0.0, 0.0, -GRAVITY);
 
     // k_x = m ω_n², k_v = 2ζ m ω_n: each axis of the position error is a designed second-order system.
@@ -263,14 +226,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let mut attitude = AttitudeController::new(attitude_gains, inertia, [OutputLimits::symmetric(TORQUE_LIMIT)?; 3])?;
 
-    let mut quadrotor = Quadrotor {
-        position: Vector3::zeros(),
-        velocity: Vector3::zeros(),
-        attitude: AttitudeState {
-            attitude: UnitQuaternion::from_scaled_axis(Vector3::x() * INITIAL_TILT),
-            angular_velocity: Vector3::zeros(),
-        },
-    };
+    let mut quadrotor = RigidBody::at_rest(
+        MASS,
+        inertia,
+        UnitQuaternion::from_scaled_axis(Vector3::x() * INITIAL_TILT),
+    )?;
 
     println!("Quadrotor on a circle: r = {RADIUS} m at {ALTITUDE} m, {CIRCLE_RATE} rad/s, m = {MASS} kg, 1 kHz");
     println!(
@@ -292,8 +252,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     for step in 0..SETTLING_STEPS + TRACKING_STEPS {
         let waypoint = circle(f64::from(step) * TIME_STEP);
         let state = TranslationState {
-            position: quadrotor.position,
-            velocity: quadrotor.velocity,
+            position: quadrotor.state.position,
+            velocity: quadrotor.state.velocity,
         };
         // 1. The world-frame force that drives a point mass along the circle.
         let force = translation.update(&waypoint.reference, &state, TIME_STEP)?;
@@ -305,12 +265,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         };
         let reference = frame.reference(&pointing, &heading)?;
         // 3. Track that attitude, and thrust with the force's component along the thrust axis.
-        let torque = attitude.update(&reference, &quadrotor.attitude, TIME_STEP)?;
-        let thrust = force
-            .dot(&(quadrotor.attitude.attitude * thrust_axis))
-            .clamp(0.0, MAX_THRUST);
-        tracking.record(step, &quadrotor, &waypoint, &reference, thrust);
-        quadrotor.step(thrust, &torque, &inertia, &inverse_inertia);
+        let torque = attitude.update(&reference, &quadrotor.state.attitude, TIME_STEP)?;
+        let world_thrust_axis = quadrotor.state.attitude.attitude * thrust_axis;
+        let thrust = force.dot(&world_thrust_axis).clamp(0.0, MAX_THRUST);
+        tracking.record(step, &quadrotor.state, &waypoint, &reference, thrust);
+        quadrotor.step(&(world_thrust_axis * thrust + gravity * MASS), &torque, TIME_STEP);
     }
     // --8<-- [end:loop]
 

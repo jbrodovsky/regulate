@@ -8,6 +8,7 @@
 //! - [`figure::Figure`] draws the SVG charts of the user guide, when an example runs with
 //!   `--figure`
 //! - [`dc_motor`] is the motor that the desktop examples and both firmware builds drive
+//! - [`rigid_body`] is the free-flying body of the attitude, pose, pointing and quadrotor examples
 //!
 //! Each file in `examples/` runs with `cargo run -p regulate-examples --example <name>` and exits
 //! with an error if a result leaves the bounds it states.
@@ -44,6 +45,8 @@ pub mod dc_motor;
 pub mod figure;
 #[cfg(feature = "std")]
 pub mod harness;
+#[cfg(feature = "std")]
+pub mod rigid_body;
 
 /// Integrates a plant over one control period with its input held, in $n$ RK4 sub-steps.
 ///

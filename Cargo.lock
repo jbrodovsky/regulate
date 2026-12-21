@@ -353,6 +353,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "estimate"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b40a7b92010b596111002be64559d82f7af23a3a2000fe06d98b0258fa636860"
+dependencies = [
+ "approx",
+ "nalgebra",
+ "num-traits",
+ "rand_core",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -741,6 +753,7 @@ version = "0.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3c39e495a89562f371647a166266ac5e2e5e1734a9961edbf41222eab2697d7"
 dependencies = [
+ "chacha20",
  "getrandom",
  "rand_core",
 ]
@@ -750,6 +763,16 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "rand_distr"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d431c2703ccf129de4d45253c03f49ebb22b97d6ad79ee3ecfc7e3f4862c1d8"
+dependencies = [
+ "num-traits",
+ "rand",
+]
 
 [[package]]
 name = "rand_xorshift"
@@ -811,9 +834,12 @@ dependencies = [
 name = "regulate-examples"
 version = "0.6.0"
 dependencies = [
+ "estimate",
  "nalgebra",
  "num-traits",
  "plotters",
+ "rand",
+ "rand_distr",
  "regulate",
 ]
 

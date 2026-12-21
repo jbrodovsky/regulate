@@ -23,5 +23,12 @@ nalgebra = { version = "0.35", optional = true }
 num-traits = { version = "0.2", optional = true }
 plotters = { version = "0.3", default-features = false, features = ["svg_backend", "line_series"], optional = true }
 
+[dev-dependencies]
+# The estimator of the LQG examples. The core crate does not depend on it (design.md decision 19).
+estimate = "0.3"
+# Seeded sensor noise.
+rand = "0.10"
+rand_distr = "0.6"
+
 [lints]
 workspace = true
