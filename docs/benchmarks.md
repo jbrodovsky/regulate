@@ -32,7 +32,7 @@ Treat them as orders of magnitude; rerun on your own hardware.
 ## Embedded cycle counts
 
 Not automated yet: it needs a board. The closest thing CI has is the PID firmware example under
-QEMU (`just qemu`, see [Examples](examples.md)), which reports instructions per update with
+QEMU (`just qemu`, see [Examples](examples/dc-motor.md#firmware-on-an-emulated-cortex-m4f)), which reports instructions per update with
 `-icount`; that is an instruction count, not a cycle count. The method for a board, so results
 are comparable:
 

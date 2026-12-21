@@ -8,6 +8,7 @@
 //! - [`figure::Figure`] draws the SVG charts of the user guide, when an example runs with
 //!   `--figure`
 //! - [`dc_motor`] is the motor that the desktop examples and both firmware builds drive
+//! - [`cart_pole`], [`aircraft`] and [`furnace`] are the plants of the other worked examples
 //! - [`rigid_body`] is the free-flying body of the attitude, pose, pointing and quadrotor examples
 //!
 //! Each file in `examples/` runs with `cargo run -p regulate-examples --example <name>` and exits
@@ -40,9 +41,15 @@
 use regulate::Real;
 use regulate::plants::{Plant, rk4_step};
 
+#[cfg(feature = "std")]
+pub mod aircraft;
+#[cfg(feature = "std")]
+pub mod cart_pole;
 pub mod dc_motor;
 #[cfg(feature = "std")]
 pub mod figure;
+#[cfg(feature = "std")]
+pub mod furnace;
 #[cfg(feature = "std")]
 pub mod harness;
 #[cfg(feature = "std")]

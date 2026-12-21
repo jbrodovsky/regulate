@@ -1,11 +1,8 @@
-# Examples
+# DC motor
 
-Three worked examples close PID loops around the same plant: a small DC motor, fed from a 12 V
-supply, at 1 kHz. In the first, a PI controller drives its speed to a setpoint; the desktop
-example runs in `f64` and checks the loop against its design, and the firmware runs the same loop
-in `f32` on a Cortex-M4F with no allocator. The third cascades a position loop over that speed
-loop. The fourth flies a quadrotor around a circle, wired from the generic geometric blocks. CI
-runs all of them and fails if a result leaves its bounds.
+A small DC motor on a 12 V supply, controlled at 1 kHz. A [PI](../controllers/pid.md) controller drives its speed, a
+[cascade](../controllers/cascade.md) drives its position, and the same speed loop runs as firmware in `f32`
+with no allocator.
 
 ## The plant and the design
 
@@ -29,11 +26,15 @@ $$
 k_p = \frac{\tau_m}{K \tau_{cl}}, \qquad k_i = \frac{k_p}{\tau_m}
 $$
 
+```rust
+--8<-- "regulate-examples/src/dc_motor.rs:pi_gains"
+```
+
 With $\tau_{cl} = 20$ ms this gives $k_p = 0.1$ V/(rad/s) and $k_i = 1.05$ V/rad, and a step
 response that should rise from 10% to 90% in $\tau_{cl} \ln 9 = 43.9$ ms and enter the 2% band
 at $\tau_{cl} \ln 50 = 78.2$ ms.
 
-## Desktop: metrics, anti-windup and bumpless transfer
+## Speed control
 
 ```sh
 cargo run -p regulate-examples --example dc_motor_speed
@@ -46,7 +47,7 @@ and the motor integrates over the period:
 --8<-- "regulate-examples/examples/dc_motor_speed.rs:simulate"
 ```
 
-The example runs four scenarios:
+The [speed example](https://github.com/jbrodovsky/regulate/blob/main/regulate-examples/examples/dc_motor_speed.rs) runs four scenarios:
 
 1. **A 50 rad/s step**, whose first command $k_p r = 5$ V is inside the supply, so the loop
    stays linear and should match the design.
@@ -70,6 +71,8 @@ The only difference between scenarios 2 and 3 is where the limit lives:
 | 300 rad/s, limit in controller    |   88.5 ms |      0 %  |      238.0 ms |      0.002 rad/s   |
 | 300 rad/s, limit as wrapper       |   55.5 ms |    8.4 %  |      269.0 ms |     -0.003 rad/s   |
 
+![Speed and voltage of a 300 rad/s step with the limit inside and outside the controller](figures/dc_motor_speed.svg)
+
 The unsaturated step lands within 6% of the design; the gap is the armature inductance the design
 neglects. With the limit in the controller the large step does not overshoot. As a wrapper, the
 integrator holds about 4 V too much by the time the speed reaches the setpoint, and the speed
@@ -91,55 +94,13 @@ so that the law would have produced the applied voltage:
 The first automatic command is 3.007 V with tracking. Without it, a fresh integrator gives
 $k_p e \approx 0.8$ V, and the command drops by 2.2 V the moment the loop closes.
 
-## Firmware: the same loop on a Cortex-M4F
-
-`regulate-firmware` is scenario 2 as firmware: `no_std`, `no_main`, no allocator, `f32`
-throughout. The microcontroller simulates the motor itself; on hardware the speed would come
-from an encoder and the command would set a PWM duty cycle, and those two lines are all that
-change. The step-response metrics are computed on the target from a fixed buffer.
-
-```rust
---8<-- "regulate-examples/firmware/src/main.rs:loop"
-```
-
-On `thumbv7em-none-eabihf` the binary uses cortex-m-rt and reports over semihosting. It also
-times `Controller::update` with SysTick, which under QEMU's `-icount` counts instructions:
-
-```rust
---8<-- "regulate-examples/firmware/src/main.rs:target"
-```
-
-Build it, and see its footprint, with:
-
-```sh
-cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
-size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware
-```
-
-The `firmware` profile optimizes for size with fat LTO. The binary takes about 29 KB of flash,
-most of it `core::fmt` float formatting for the report, and 4 bytes of static RAM. The controller
-itself, `Pid<f32>`, is 64 bytes.
-
-Run it on an emulated Arm MPS2 AN386 (a Cortex-M4 with an FPU), then compare its output with the
-same loop on the host:
-
-```sh
-qemu-system-arm -machine mps2-an386 -nographic \
-  -semihosting-config enable=on,target=native -icount shift=0 \
-  -kernel target/thumbv7em-none-eabihf/firmware/regulate-firmware > target/firmware-qemu.txt
-cargo run --release -p regulate-firmware -- --compare target/firmware-qemu.txt
-```
-
-`just qemu` does all of this. The CI job `qemu` runs it on every pull request and prints the
-instructions per update.
-
-## Cascade: a position servo
+## A position servo
 
 ```sh
 cargo run -p regulate-examples --example dc_motor_position
 ```
 
-A position loop drives the speed loop above, which drives the motor voltage. The plant is the
+A position loop drives the speed loop above ([cascade](../controllers/cascade.md)), which drives the motor voltage. The plant is the
 same motor with its shaft angle $\theta$ added as a third state, and a brake. The example defines
 it in a few lines on top of `DcMotor`, which shows how to bring your own plant to `rk4_step`:
 
@@ -175,6 +136,8 @@ otherwise:
 | Released late, cascade           |   93.6 ms |   10.0 %  |     1019.0 ms |     -0.0002 rad    |
 | Released late, by hand           |   46.4 ms |   91.6 %  |     1910.0 ms |     -0.0015 rad    |
 
+![Shaft angle and voltage when the brake is released late, with and without the cascade](figures/dc_motor_position.svg)
+
 With the cascade, the late release moves as an unobstructed step does, to within 6 ms of settling
 time. By hand, the position integrator gains $k_i e \Delta t$ every period for half a second,
 adding 150 rad/s to the speed setpoint. On release the shaft nearly doubles its 10 rad move before
@@ -184,72 +147,46 @@ The reference's 10% overshoot comes from the position PI's zero, not from satura
 outer integrator needs the cascade's help: the speed loop's own anti-windup sees its own limit,
 because the limit lives inside it.
 
-## Quadrotor: thrust vectoring from generic blocks
+## Firmware on an emulated Cortex-M4F
 
-```sh
-cargo run -p regulate-examples --example quadrotor_circle
-```
-
-regulate has no multirotor controller. A body that can push only along one axis is wired from
-three generic blocks of the `geometric` module, after Lee, Leok and McClamroch's control on
-SE(3). The plant is a rigid body of mass $m = 1.5$ kg and inertia
-$J = \operatorname{diag}(0.02, 0.02, 0.04)$ kg·m², in a $z$-up world, with the thrust $f$ along
-body $+z$:
-
-$$
-m \ddot{x} = f R e_3 + m g, \qquad
-J \dot{\Omega} + \Omega \times J \Omega = M, \qquad
-\dot{R} = R \hat{\Omega}
-$$
-
-Each period, at 1 kHz:
-
-1. A [`TranslationController`](https://docs.rs/regulate/latest/regulate/geometric/struct.TranslationController.html)
-   gives the world-frame force that drives a point mass along the reference,
-   $f_d = \operatorname{sat}\left( m (\ddot{x}_d - g) - k_x e_x - k_v e_v \right)$.
-2. A [`PointingFrame`](https://docs.rs/regulate/latest/regulate/geometric/struct.PointingFrame.html)
-   builds the attitude reference $R_d$ that points body $+z$ along $f_d$, with body $+x$ toward
-   world $+x$, and its body rate $\Omega_d$ and acceleration $\dot{\Omega}_d$ from the
-   derivatives of $f_d$.
-3. An [`AttitudeController`](https://docs.rs/regulate/latest/regulate/geometric/struct.AttitudeController.html)
-   tracks $R_d$, and the thrust is the force along the body's thrust axis,
-   $f = \operatorname{clamp}(f_d \cdot R e_3, 0, f_{\max})$.
+`regulate-firmware` is scenario 2 as firmware: `no_std`, `no_main`, no allocator, `f32`
+throughout. The microcontroller simulates the motor itself; on hardware the speed would come
+from an encoder and the command would set a PWM duty cycle, and those two lines are all that
+change. The step-response metrics are computed on the target from a fixed buffer.
 
 ```rust
---8<-- "regulate-examples/examples/quadrotor_circle.rs:loop"
+--8<-- "regulate-examples/firmware/src/main.rs:loop"
 ```
 
-The derivatives of $f_d$ come from the reference alone (differential flatness):
-$\dot{f}_d = m x_d^{(3)}$ and $\ddot{f}_d = m x_d^{(4)}$. That is exact on the reference. Off it,
-they miss the derivative of the feedback term, and the loop still converges because the attitude
-loop is ten times faster than the translational one; the tier 3 guide's
-[Composing thrust-vectored control](guide/tier3.md#composing-thrust-vectored-control) says what
-that does and does not guarantee. The force limits, ±40 N per axis, sit above the reference force
-$m(\ddot{x}_d - g)$, at most 15 N on the circle, so they never clip it there and the feedforward
-stays exact. The up axis is also held to at least 3 N, which keeps $f_d$ away from zero, where
-the pointing reference's rates blow up; the circle needs 14.7 N, so that limit never clips the
-reference either.
+On `thumbv7em-none-eabihf` the binary uses cortex-m-rt and reports over semihosting. It also
+times `Controller::update` with SysTick, which under QEMU's `-icount` counts instructions:
 
-The translational gains place each axis at $\omega_n = 2$ rad/s, $\zeta = 1$:
-$k_x = m \omega_n^2 = 6$ N/m and $k_v = 2 \zeta m \omega_n = 6$ N·s/m. The attitude gains place
-the heaviest axis at $\omega_n = 20$ rad/s, $\zeta = 0.8$: $k_R = J \omega_n^2 = 16$ N·m and
-$k_\Omega = 2 \zeta J \omega_n = 1.28$ N·m·s. The lighter axes come out faster and better damped.
+```rust
+--8<-- "regulate-examples/firmware/src/main.rs:target"
+```
 
-The quadrotor starts at rest at the origin, tilted 0.6 rad about $x$, 3.6 m from the start of a
-circle of radius 2 m at 3 m altitude, flown at 1 rad/s:
+Build it, and see its footprint, with:
 
-| Time | Position error | Attitude error | Thrust |
-|-----:|---------------:|---------------:|-------:|
-|  0 s |        3.606 m |      0.982 rad | 20.2 N |
-|  1 s |        1.623 m |      0.028 rad | 13.2 N |
-|  2 s |        0.376 m |      0.007 rad | 14.0 N |
-|  4 s |       15.2 mm  |      0.2 mrad  | 15.0 N |
-|  6 s |        0.4 mm  |    15 µrad     | 15.0 N |
-| 10 s |        0.2 mm  |     2 µrad     | 15.0 N |
+```sh
+cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
+size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware
+```
 
-Over the last 10 s the worst errors are 0.20 mm and 1.7 µrad, against bounds of 1 mm and
-1 mrad. What remains of the position error is the zero-order hold: the force is held for a
-millisecond while the reference acceleration turns at 1 rad/s. The plant's translation is
-integrated exactly for the held acceleration; semi-implicit Euler would leave its velocity half a
-step behind, which the velocity feedback turns into a further 0.6 mm of offset that belongs to
-the simulation, not to the controller.
+The `firmware` profile optimizes for size with fat LTO. The binary takes about 29 KB of flash,
+most of it `core::fmt` float formatting for the report, and 4 bytes of static RAM. The controller
+itself, `Pid<f32>`, is 68 bytes.
+
+Run it on an emulated Arm MPS2 AN386 (a Cortex-M4 with an FPU), then compare its output with the
+same loop on the host:
+
+```sh
+qemu-system-arm -machine mps2-an386 -nographic \
+  -semihosting-config enable=on,target=native -icount shift=0 \
+  -kernel target/thumbv7em-none-eabihf/firmware/regulate-firmware > target/firmware-qemu.txt
+cargo run --release -p regulate-firmware -- --compare target/firmware-qemu.txt
+```
+
+`just qemu` does all of this. The CI job `qemu` runs it on every pull request and prints the
+instructions per update.
+
+
