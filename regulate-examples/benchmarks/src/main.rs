@@ -346,8 +346,10 @@ mod target {
 
     /// The SysTick reload: its counter is 24 bits wide.
     const RELOAD: u32 = 0x00FF_FFFF;
-    /// Instructions in the calibration delay loop.
-    const CALIBRATION: u32 = 10_000_000;
+    /// Turns of the calibration delay loop.
+    const DELAY_TURNS: u32 = 10_000_000;
+    /// Instructions in one turn: a decrement and a branch.
+    const INSTRUCTIONS_PER_TURN: f64 = 2.0;
 
     /// SysTick ticks spent in `work`.
     fn ticks(work: impl FnOnce() -> Result<(), ControlError>) -> Result<u32, ControlError> {
@@ -391,10 +393,11 @@ mod target {
         systick.set_reload(RELOAD);
         systick.clear_current();
         systick.enable_counter();
-        // `delay(n)` runs n / 2 iterations of a two-instruction loop. Under QEMU's `-icount`,
-        // SysTick advances in proportion to the instructions executed.
+        // `delay(n)` runs n + 1 turns of a two-instruction loop. Under QEMU's `-icount`, SysTick
+        // advances in proportion to the instructions executed: one tick is 40 of them here, since
+        // each takes 1 ns and the board's clock runs at 25 MHz.
         let calibration = ticks(|| {
-            cortex_m::asm::delay(CALIBRATION);
+            cortex_m::asm::delay(DELAY_TURNS);
             Ok(())
         })?;
         let empty = ticks(|| {
@@ -407,7 +410,7 @@ mod target {
         writeln!(out, "| Benchmark | What it runs | Instructions |\n|---|---|---:|")?;
         run(&mut InstructionCounter {
             out,
-            instructions_per_tick: f64::from(CALIBRATION) / f64::from(calibration),
+            instructions_per_tick: INSTRUCTIONS_PER_TURN * f64::from(DELAY_TURNS) / f64::from(calibration),
             empty,
         })
     }

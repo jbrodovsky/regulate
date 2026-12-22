@@ -159,8 +159,10 @@ mod target {
 
     /// The SysTick reload: its counter is 24 bits wide.
     const RELOAD: u32 = 0x00FF_FFFF;
-    /// Instructions in the calibration delay loop.
-    const CALIBRATION: u32 = 10_000_000;
+    /// Turns of the calibration delay loop.
+    const DELAY_TURNS: u32 = 10_000_000;
+    /// Instructions in one turn: a decrement and a branch.
+    const INSTRUCTIONS_PER_TURN: f64 = 2.0;
 
     /// SysTick, counting down from [`RELOAD`] at the core clock.
     struct SysTick;
@@ -205,15 +207,16 @@ mod target {
         writeln!(out, "regulate firmware: PI speed loop in f32 on a Cortex-M4F")?;
         let mut clock = SysTick;
         let totals = run(&mut out, &mut clock)?;
-        // `delay(n)` runs n / 2 iterations of a two-instruction loop. Under QEMU's `-icount`,
-        // SysTick advances in proportion to instructions executed, so the ratio of tick counts
-        // is a ratio of instruction counts. On hardware it would be a ratio of cycles to the
+        // `delay(n)` runs n + 1 turns of a two-instruction loop. Under QEMU's `-icount`, SysTick
+        // advances in proportion to instructions executed, so the ratio of tick counts is a ratio
+        // of instruction counts. On hardware it would be a ratio of cycles to the
         // delay loop's, which is not one instruction per cycle.
         let start = clock.now();
-        cortex_m::asm::delay(CALIBRATION);
+        cortex_m::asm::delay(DELAY_TURNS);
         let end = clock.now();
         let calibration = clock.ticks(start, end);
-        let per_update = f64::from(CALIBRATION) * totals.ticks / (f64::from(calibration) * f64::from(totals.updates));
+        let instructions_per_tick = INSTRUCTIONS_PER_TURN * f64::from(DELAY_TURNS) / f64::from(calibration);
+        let per_update = instructions_per_tick * totals.ticks / f64::from(totals.updates);
         writeln!(
             out,
             "SysTick: {:.0} ticks for {} updates, {calibration} for the delay loop",
