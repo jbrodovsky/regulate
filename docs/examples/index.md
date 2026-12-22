@@ -30,7 +30,7 @@ result leaves its bounds. CI runs them all.
 | [Cascades](../controllers/cascade.md) | `cascade` | ✓ | | ✓ | | |
 | [Lead-lag and notch](../controllers/compensators.md) | `compensators` | | | | ✓ | |
 | [Pole placement](../controllers/pole-placement.md) | `pole_placement` | | ✓ | | | |
-| [LQR](../controllers/lqr.md) | `lqr` | | ✓ | | | |
+| [LQR](../controllers/lqr.md) | `lqr`, `reference_feedforward` | | ✓ | | | |
 | [LQI](../controllers/lqi.md) | `lqi` | | ✓ | | | |
 | [LQG](../controllers/lqg.md) | `lqg` | | ✓ | | | |
 | [Attitude on SO(3)](../controllers/attitude.md) | `attitude` | | | ✓ | | |

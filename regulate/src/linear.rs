@@ -312,7 +312,8 @@ fn structured_doubling<T: Real + RealField, S: DoublingMatrix<T>>(
 /// \qquad X_{11} \in \mathbb{R}^{N \times N},\ X_{22} \in \mathbb{R}^{P \times P}
 /// ```
 ///
-/// It is the LQI augmented state's matrix type, for the structured doubling algorithm.
+/// It is the LQI augmented state's matrix type, for the structured doubling algorithm, and the
+/// matrix of the equilibrium equations in [`DiscreteStateSpace::reference_gains`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Augmented<T: Real + RealField, const N: usize, const P: usize> {
     /// $X_{11}$, $N \times N$.
@@ -376,6 +377,18 @@ impl<T: Real + RealField, const N: usize, const P: usize> Augmented<T, N, P> {
             let value = self.entry(target, column) - factor * self.entry(source, column);
             self.set_entry(target, column, value);
         }
+    }
+
+    /// Returns how much the terms of $X^{-1} X$ cancel, $\max_i (\lvert X^{-1} \rvert \lvert X
+    /// \rvert)_{ii}$. It is at least one, large when $X$ is nearly singular, and does not depend on
+    /// how the rows and columns are scaled.
+    fn cancellation(&self, inverse: &Self) -> T {
+        let state_block =
+            inverse.top_left.abs() * self.top_left.abs() + inverse.top_right.abs() * self.bottom_left.abs();
+        let output_block =
+            inverse.bottom_left.abs() * self.top_right.abs() + inverse.bottom_right.abs() * self.bottom_right.abs();
+        let state_worst = state_block.diagonal().iter().copied().fold(T::ZERO, Real::max);
+        output_block.diagonal().iter().copied().fold(state_worst, Real::max)
     }
 
     /// Returns $X^{-1}$ by Gauss-Jordan elimination with partial pivoting, or `None` if $X$ is
@@ -952,6 +965,129 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Discre
     }
 }
 
+impl<T: Real + RealField, const N: usize, const M: usize> DiscreteStateSpace<T, N, M, M> {
+    /// Solves for the gains that turn an output setpoint into the state and input that hold it.
+    ///
+    /// At an equilibrium the state stays put and the output is the setpoint, $x_r = A x_r + B u_r$
+    /// and $y_r = C x_r + D u_r$. Both $x_r = N_x y_r$ and $u_r = N_u y_r$ are linear in $y_r$, with
+    ///
+    /// ```math
+    /// \begin{bmatrix} N_x \\ N_u \end{bmatrix} =
+    /// \begin{bmatrix} A - I & B \\ C & D \end{bmatrix}^{-1}
+    /// \begin{bmatrix} 0 \\ I \end{bmatrix}
+    /// ```
+    ///
+    /// The plant needs as many outputs as inputs. With more outputs no input holds an arbitrary
+    /// setpoint, and with fewer there is no single answer.
+    ///
+    /// # Returns
+    ///
+    /// The gains $N_x$ and $N_u$.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::InvalidParameter`] if the plant cannot hold every output setpoint: it has a
+    /// zero at $z = 1$, as when the output is the velocity of a mass on a spring.
+    /// Compute the gains in `f64`: at a fast sample rate $A - I$ is small, and in `f32` rounding can
+    /// hide such a zero.
+    ///
+    /// # Examples
+    ///
+    /// Holding a 4 N/m spring at 1 m takes 4 N:
+    ///
+    /// ```
+    /// use nalgebra::{Matrix1, Matrix1x2, Matrix2, Vector1, Vector2};
+    /// use regulate::linear::ContinuousStateSpace;
+    /// use regulate::ControlError;
+    ///
+    /// let spring = Matrix2::new(0.0, 1.0, -4.0, -0.5);
+    /// let position = Matrix1x2::new(1.0, 0.0);
+    /// let model = ContinuousStateSpace::new(spring, Vector2::new(0.0, 1.0), position, Matrix1::new(0.0))?;
+    /// let reference_gains = model.discretize(0.01)?.reference_gains()?;
+    /// let (state, input) = reference_gains.equilibrium(&Vector1::new(1.0));
+    /// assert!((state - Vector2::new(1.0, 0.0)).norm() < 1e-9);
+    /// assert!((input - Vector1::new(4.0)).norm() < 1e-9);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn reference_gains(&self) -> Result<ReferenceGains<T, N, M>, ControlError> {
+        let equilibrium = Augmented {
+            top_left: self.a - SMatrix::identity(),
+            top_right: self.b,
+            bottom_left: self.c,
+            bottom_right: self.d,
+        };
+        let inverse = equilibrium.inverse().ok_or(ControlError::InvalidParameter)?;
+        // Rounding can leave a singular matrix a tiny pivot, and so an inverse with huge entries
+        // that cancel: well over 1e8 in f64, against about 1 for a plant that can hold its output.
+        let two = T::ONE + T::ONE;
+        let ten = two * two * two + two;
+        let largest_cancellation = T::ONE / (ten * Real::sqrt(T::default_epsilon()));
+        if !inverse.all_finite() || equilibrium.cancellation(&inverse) > largest_cancellation {
+            return Err(ControlError::InvalidParameter);
+        }
+        Ok(ReferenceGains {
+            state: inverse.top_right,
+            input: inverse.bottom_right,
+        })
+    }
+}
+
+/// The gains $N_x$ and $N_u$ from an output setpoint to the equilibrium that holds it.
+///
+/// [`DiscreteStateSpace::reference_gains`] computes them once from a model. Each step,
+/// [`equilibrium`](Self::equilibrium) then gives [`StateFeedback::update_with_feedforward`] its
+/// setpoint and feedforward.
+///
+/// # Examples
+///
+/// ```
+/// use nalgebra::{Matrix1, Vector1};
+/// use regulate::linear::DiscreteStateSpace;
+/// use regulate::ControlError;
+///
+/// // A lag with a DC gain of 2 needs half the setpoint as its input.
+/// let lag = DiscreteStateSpace::new(Matrix1::new(0.5), Matrix1::new(1.0), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
+/// let reference_gains = lag.reference_gains()?;
+/// assert_eq!(reference_gains.state, Matrix1::new(1.0));
+/// assert_eq!(reference_gains.input, Matrix1::new(0.5));
+/// # Ok::<(), ControlError>(())
+/// ```
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReferenceGains<T: Real + RealField, const N: usize, const M: usize> {
+    /// The gain $N_x$ from the output setpoint to the state.
+    pub state: SMatrix<T, N, M>,
+    /// The gain $N_u$ from the output setpoint to the input.
+    pub input: SMatrix<T, M, M>,
+}
+
+impl<T: Real + RealField, const N: usize, const M: usize> ReferenceGains<T, N, M> {
+    /// Returns the state $x_r = N_x y_r$ and input $u_r = N_u y_r$ that hold an output setpoint.
+    ///
+    /// # Arguments
+    ///
+    /// * `output_setpoint` - The output setpoint $y_r$.
+    ///
+    /// # Returns
+    ///
+    /// The pair $(x_r, u_r)$. It is not checked: the controller it is passed to rejects a NaN or
+    /// $\pm\infty$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::{Matrix1, Vector1};
+    /// use regulate::linear::ReferenceGains;
+    ///
+    /// let reference_gains = ReferenceGains { state: Matrix1::new(1.0), input: Matrix1::new(0.5) };
+    /// let (state, input) = reference_gains.equilibrium(&Vector1::new(4.0));
+    /// assert_eq!((state[0], input[0]), (4.0, 2.0));
+    /// ```
+    pub fn equilibrium(&self, output_setpoint: &SVector<T, M>) -> (SVector<T, N>, SVector<T, M>) {
+        (self.state * output_setpoint, self.input * output_setpoint)
+    }
+}
+
 /// Computes the discrete LQR gain $K$ for $u_k = -K x_k$.
 ///
 /// Minimizes $\sum_k x_k^\top Q x_k + u_k^\top R u_k$ subject to $x_{k+1} = A x_k + B u_k$:
@@ -1143,6 +1279,9 @@ fn saturate<T: Real + RealField, const M: usize>(command: &mut SVector<T, M>, li
 /// have been designed at the sample period the controller is run at. Each input channel has its
 /// own [`OutputLimits`].
 ///
+/// This holds $x_r$ only if the plant rests there with no input. For other setpoints use
+/// [`update_with_feedforward`](Self::update_with_feedforward).
+///
 /// # Examples
 ///
 /// ```
@@ -1212,6 +1351,66 @@ impl<T: Real + RealField, const N: usize, const M: usize> StateFeedback<T, N, M>
     pub const fn gain(&self) -> &SMatrix<T, M, N> {
         &self.gain
     }
+
+    /// Computes the law with a feedforward term added before saturation.
+    ///
+    /// ```math
+    /// u_k = \operatorname{sat}\left(u_{r,k} - K (x_k - x_{r,k})\right)
+    /// ```
+    ///
+    /// The feedback alone holds $x_r$ only if the plant rests there with no input. For any other
+    /// setpoint, pass the input that holds it: [`ReferenceGains::equilibrium`] gives $x_r$ and $u_r$
+    /// for an output setpoint. [`update`](Controller::update) is this method with $u_r = 0$.
+    ///
+    /// The feedforward is as good as the model it comes from. Use [`Lqi`] to remove the error that a
+    /// wrong model or a constant disturbance leaves.
+    ///
+    /// # Arguments
+    ///
+    /// * `setpoint` - The reference state $x_r$.
+    /// * `measurement` - The measured state $x$.
+    /// * `feedforward` - The feedforward input $u_r$.
+    /// * `time_step` - The sample period, in seconds; only checked, since $K$ is fixed.
+    ///
+    /// # Returns
+    ///
+    /// The saturated command $u_k$.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if `time_step` is not positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use nalgebra::{Matrix1, Vector1};
+    /// use regulate::linear::StateFeedback;
+    /// use regulate::{ControlError, OutputLimits};
+    ///
+    /// let mut controller = StateFeedback::new(Matrix1::new(2.0), [OutputLimits::symmetric(5.0)?])?;
+    /// let (setpoint, state) = (Vector1::new(1.0), Vector1::new(0.5));
+    /// let command = controller.update_with_feedforward(&setpoint, &state, &Vector1::new(3.0), 0.01)?;
+    /// assert_eq!(command, Vector1::new(4.0));
+    /// let command = controller.update_with_feedforward(&setpoint, &state, &Vector1::new(9.0), 0.01)?;
+    /// assert_eq!(command, Vector1::new(5.0)); // saturated
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn update_with_feedforward(
+        &mut self,
+        setpoint: &SVector<T, N>,
+        measurement: &SVector<T, N>,
+        feedforward: &SVector<T, M>,
+        time_step: T,
+    ) -> Result<SVector<T, M>, ControlError> {
+        check_time_step(time_step)?;
+        check_finite(setpoint)?;
+        check_finite(measurement)?;
+        check_finite(feedforward)?;
+        let mut command = feedforward - self.gain * (measurement - setpoint);
+        saturate(&mut command, &self.limits);
+        Ok(command)
+    }
 }
 
 impl<T: Real + RealField, const N: usize, const M: usize> Controller for StateFeedback<T, N, M> {
@@ -1253,12 +1452,7 @@ impl<T: Real + RealField, const N: usize, const M: usize> Controller for StateFe
         measurement: &SVector<T, N>,
         time_step: T,
     ) -> Result<SVector<T, M>, ControlError> {
-        check_time_step(time_step)?;
-        check_finite(setpoint)?;
-        check_finite(measurement)?;
-        let mut command = -(self.gain * (measurement - setpoint));
-        saturate(&mut command, &self.limits);
-        Ok(command)
+        self.update_with_feedforward(setpoint, measurement, &SVector::zeros(), time_step)
     }
 
     /// Does nothing: state feedback has no internal state.
@@ -1863,6 +2057,105 @@ mod tests {
         );
         controller.reset();
         assert_eq!(controller.gain(), &Matrix1x2::new(10.0, 0.0));
+    }
+
+    /// The spring of issue #74: 1 kg, 0.5 N s/m, 4 N/m, sampled at 10 ms.
+    fn spring(c: Matrix1x2<f64>) -> Result<DiscreteStateSpace<f64, 2, 1, 1>, ControlError> {
+        let a = Matrix2::new(0.0, 1.0, -4.0, -0.5);
+        ContinuousStateSpace::new(a, Vector2::new(0.0, 1.0), c, Matrix1::new(0.0))?.discretize(0.01)
+    }
+
+    #[test]
+    fn reference_feedforward_holds_a_setpoint_the_feedback_alone_cannot() {
+        let plant = spring(Matrix1x2::new(1.0, 0.0)).unwrap();
+        let state_cost = Matrix2::new(100.0, 0.0, 0.0, 1.0);
+        let gain = lqr_gain(plant.a(), plant.b(), &state_cost, &Matrix1::new(1.0)).unwrap();
+        let mut controller = StateFeedback::new(gain, [OutputLimits::symmetric(50.0).unwrap()]).unwrap();
+        let (setpoint, hold) = plant.reference_gains().unwrap().equilibrium(&Vector1::new(1.0));
+        let mut settle = |feedforward: Vector1<f64>| {
+            (0..3_000).fold(Vector2::zeros(), |state, _| {
+                let command = controller
+                    .update_with_feedforward(&setpoint, &state, &feedforward, 0.01)
+                    .unwrap();
+                plant.next_state(&state, &command).unwrap()
+            })
+        };
+        assert!((settle(Vector1::zeros()).x - 0.622).abs() < 1e-3);
+        assert!((settle(hold) - Vector2::new(1.0, 0.0)).norm() < 1e-9);
+    }
+
+    #[test]
+    fn reference_gains_solve_the_equilibrium_equations() {
+        // Two inputs and two outputs, with a direct term.
+        let model = coupled_carts();
+        let springs = ContinuousStateSpace::new(
+            model.a() - Matrix4x2::new(0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0) * model.c(),
+            *model.b(),
+            *model.c(),
+            Matrix2::new(0.1, 0.0, 0.2, -0.1),
+        )
+        .unwrap();
+        let plant = springs.discretize(0.02).unwrap();
+        let output_setpoint = Vector2::new(0.7, -0.3);
+        let (state, input) = plant.reference_gains().unwrap().equilibrium(&output_setpoint);
+        assert!((plant.next_state(&state, &input).unwrap() - state).norm() < 1e-12);
+        assert!((plant.output(&state, &input).unwrap() - output_setpoint).norm() < 1e-12);
+    }
+
+    #[test]
+    fn an_integrating_plant_needs_no_holding_input() {
+        let cart = ContinuousStateSpace::new(
+            Matrix2::new(0.0, 1.0, 0.0, 0.0),
+            Vector2::new(0.0, 1.0),
+            Matrix1x2::new(1.0, 0.0),
+            Matrix1::new(0.0),
+        );
+        let reference_gains = cart.unwrap().discretize(1e-3).unwrap().reference_gains().unwrap();
+        assert!((reference_gains.state - Vector2::new(1.0, 0.0)).norm() < 1e-12);
+        assert!(reference_gains.input[0].abs() < 1e-9);
+    }
+
+    #[test]
+    fn reference_gains_work_in_single_precision_at_a_fast_rate() {
+        let model = ContinuousStateSpace::new(
+            Matrix2::new(0.0_f32, 1.0, -4.0, -0.5),
+            Vector2::new(0.0, 1.0),
+            Matrix1x2::new(1.0, 0.0),
+            Matrix1::new(0.0),
+        );
+        let reference_gains = model.unwrap().discretize(1e-3).unwrap().reference_gains().unwrap();
+        // 1 - A is a few times the rounding of A here, so the gain is only roughly 4 N/m.
+        assert!((reference_gains.input[0] - 4.0).abs() < 0.2, "{reference_gains:?}");
+    }
+
+    #[test]
+    fn reference_gains_reject_a_plant_that_cannot_hold_its_output() {
+        // The velocity of a mass on a spring is zero at every equilibrium.
+        for time_step in [1e-1, 1e-2, 1e-3, 1e-4] {
+            let velocity = ContinuousStateSpace::new(
+                Matrix2::new(0.0, 1.0, -4.0, -0.5),
+                Vector2::new(0.0, 1.0),
+                Matrix1x2::new(0.0, 1.0),
+                Matrix1::new(0.0),
+            );
+            let plant = velocity.unwrap().discretize(time_step).unwrap();
+            assert_eq!(plant.reference_gains(), Err(ControlError::InvalidParameter));
+        }
+        let unreachable = spring(Matrix1x2::zeros()).unwrap();
+        assert_eq!(unreachable.reference_gains(), Err(ControlError::InvalidParameter));
+    }
+
+    #[test]
+    fn feedforward_is_inside_the_limits_and_checked() {
+        let limits = [OutputLimits::new(-1.0, 2.0).unwrap()];
+        let mut controller = StateFeedback::new(Matrix1x2::new(10.0, 0.0), limits).unwrap();
+        let mut command = |feedforward: f64| {
+            controller.update_with_feedforward(&Vector2::zeros(), &Vector2::zeros(), &Vector1::new(feedforward), 0.1)
+        };
+        assert_eq!(command(1.5), Ok(Vector1::new(1.5)));
+        assert_eq!(command(1e300), Ok(Vector1::new(2.0)));
+        assert_eq!(command(-7.0), Ok(Vector1::new(-1.0)));
+        assert_eq!(command(f64::NAN), Err(ControlError::NonFinite));
     }
 
     fn lag() -> DiscreteStateSpace<f64, 1, 1, 1> {

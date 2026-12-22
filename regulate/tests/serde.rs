@@ -115,3 +115,17 @@ fn invalid_files_are_rejected_by_the_constructors() {
     let missing = r#"{"proportional":2.0,"integral":0.5}"#;
     assert!(serde_json::from_str::<Gains<f64>>(missing).is_err());
 }
+
+#[cfg(any(feature = "std", feature = "libm"))]
+#[test]
+fn reference_gains_round_trip() {
+    use nalgebra::{Matrix1, Vector2};
+    use regulate::linear::ReferenceGains;
+
+    let gains = ReferenceGains {
+        state: Vector2::new(1.0, 0.0),
+        input: Matrix1::new(4.0),
+    };
+    let text = serde_json::to_string(&gains).unwrap();
+    assert_eq!(serde_json::from_str::<ReferenceGains<f64, 2, 1>>(&text).unwrap(), gains);
+}

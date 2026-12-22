@@ -12,8 +12,9 @@ plots. All of them implement or feed the same [`Controller` interface](../concep
 4. **You can measure something inside the plant,** such as a speed behind a position? Close a loop on it, in a
    [cascade](cascade.md).
 5. **One frequency causes the trouble?** Shape the loop with a [lead, lag or notch](compensators.md).
-6. **Several states or inputs, and a linear model?** Use [LQR](lqr.md), or [LQI](lqi.md) if there is a
-   constant disturbance or an output setpoint. Use [LQG](lqg.md) if some states are not measured, and
+6. **Several states or inputs, and a linear model?** Use [LQR](lqr.md), with
+   [reference feedforward](lqr.md#reference-feedforward) for a setpoint that takes effort to hold, or
+   [LQI](lqi.md) if there is a constant disturbance. Use [LQG](lqg.md) if some states are not measured, and
    [pole placement](pole-placement.md) if the specification is a set of poles.
 7. **A body that rotates freely?** Control its [attitude](attitude.md) or [pose](pose.md) on the group itself.
 8. **The model is poor but the error is bounded?** [Sliding mode](sliding-mode.md) needs only the bound. If you

@@ -40,10 +40,8 @@ Tuning starts from Bryson's rule: $Q_{ii} = 1 / x_{i,\max}^2$ and $R_{jj} = 1 / 
 [`linear::StateFeedback`](https://docs.rs/regulate/latest/regulate/linear/struct.StateFeedback.html) runs any gain as a controller,
 $u = \operatorname{sat}(-K (x - x_r))$, with one `OutputLimits` per input.
 
-There is no feedforward from the setpoint
-([issue #74](https://github.com/jbrodovsky/regulate/issues/74)), so $x_r$ is held exactly only if
-it is an equilibrium of the plant with zero input. For any other constant setpoint, or against a
-constant disturbance, use [LQI](lqi.md).
+That law holds $x_r$ only if the plant rests there with no input. Other setpoints need a
+[reference feedforward](#reference-feedforward), or [LQI](lqi.md).
 
 ## Example
 
@@ -73,6 +71,46 @@ the weights are a price, and only `OutputLimits` are a limit.
 
 ```sh
 cargo run -p regulate-examples --example lqr
+```
+
+## Reference feedforward
+
+A cart on a level track stays where it is left. A mass on a spring does not: holding it at 1 m takes a
+constant force, and $-K (x - x_r)$ is zero there, so the loop settles short. The state and input that
+hold an output setpoint $y_r$ follow from the model:
+
+$$
+\begin{bmatrix} A - I & B \\ C & D \end{bmatrix}
+\begin{bmatrix} x_r \\ u_r \end{bmatrix} =
+\begin{bmatrix} 0 \\ y_r \end{bmatrix},
+\qquad u = \operatorname{sat}\left(u_r - K (x - x_r)\right)
+$$
+
+`DiscreteStateSpace::reference_gains` solves this once, for a plant with as many outputs as inputs, and
+fails if the plant cannot hold its output at a setpoint. `StateFeedback::update_with_feedforward` adds
+$u_r$ before saturation, so the command stays inside its limits
+(`regulate-examples/examples/reference_feedforward.rs`):
+
+```rust
+--8<-- "regulate-examples/examples/reference_feedforward.rs:design"
+```
+
+![A mass on a spring moved 1 m with and without feedforward, and with a stiffer spring than modelled](../examples/figures/reference_feedforward.svg)
+
+| Loop | Spring | Steady-state error |
+|---|---|---:|
+| Feedback only | as modelled | 0.378 m |
+| With feedforward | as modelled | 0.000 m |
+| With feedforward | 20% stiffer | 0.070 m |
+| LQI | 20% stiffer | 0.000 m |
+
+**Feedforward or LQI?** Feedforward acts at once and cannot destabilize the loop, but it is only as good
+as the model, and it does not see disturbances. LQI finds the holding input by itself, by integrating
+the error, which takes time: here it rises in 1.1 s instead of 0.5 s. Use feedforward when the model is
+good and the setpoint moves, and LQI when the error has to vanish whatever its cause.
+
+```sh
+cargo run -p regulate-examples --example reference_feedforward
 ```
 
 **Worked example:** [cart-pole](../examples/cart-pole.md).
