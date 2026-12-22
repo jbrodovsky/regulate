@@ -8,6 +8,8 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-21
+
 ### Changed
 
 - **Breaking:** `plants::Plant` supports any number of inputs and outputs (#76). It is now
@@ -248,7 +250,8 @@ loop, and examples on the desktop and a Cortex-M4F.
 
 A placeholder release that reserved the crate name on crates.io.
 
-[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/jbrodovsky/regulate/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jbrodovsky/regulate/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jbrodovsky/regulate/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/jbrodovsky/regulate/compare/v0.3.0...v0.4.0
