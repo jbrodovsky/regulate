@@ -29,19 +29,19 @@ clippy: clippy-default clippy-no-std clippy-no-std-alloc clippy-no-std-libm clip
 clippy-default:
     cargo clippy --workspace --all-targets
 
-# The firmware example is excluded from the no_std rows so its dependency on the core does not
-# unify extra features in; `bare-metal` lints it for the target.
+# The examples and the firmware are excluded from the no_std rows so their dependencies on the core
+# do not unify extra features in; `bare-metal` lints the firmware for the target.
 # clippy (no_std)
 clippy-no-std:
-    cargo clippy --workspace --exclude regulate-firmware --all-targets --no-default-features
+    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --all-targets --no-default-features
 
 # clippy (no_std + alloc)
 clippy-no-std-alloc:
-    cargo clippy --workspace --exclude regulate-firmware --all-targets --no-default-features --features alloc
+    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --all-targets --no-default-features --features alloc
 
 # clippy (no_std + libm)
 clippy-no-std-libm:
-    cargo clippy --workspace --exclude regulate-firmware --all-targets --no-default-features --features libm
+    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --all-targets --no-default-features --features libm
 
 # clippy (serde)
 clippy-serde:
@@ -54,7 +54,14 @@ test:
 
 # examples: run every example; each exits non-zero if a result leaves its bounds.
 examples:
-    for file in regulate/examples/*.rs; do cargo run --release -p regulate --example "$(basename "$file" .rs)" || exit 1; done
+    cargo build --release -p regulate-examples --examples
+    for file in regulate-examples/examples/*.rs; do cargo run --quiet --release -p regulate-examples --example "$(basename "$file" .rs)" || exit 1; done
+
+# Redraw every figure in the user guide (docs/examples/figures). Output is deterministic, so a diff
+# means that a result changed.
+figures:
+    cargo build --release -p regulate-examples --examples
+    for file in regulate-examples/examples/*.rs; do cargo run --quiet --release -p regulate-examples --example "$(basename "$file" .rs)" -- --figure > /dev/null || exit 1; done
 
 # coverage: unit and property tests of the core, gated at 90% (tarpaulin.toml). Report in
 # target/coverage/tarpaulin-report.html. Needs `cargo install cargo-tarpaulin`.
@@ -82,7 +89,7 @@ user-guide:
 # Serve the user guide at http://127.0.0.1:8000, rebuilding on change (not a CI job). The snippets
 # extension pulls code from the examples and the firmware, so those are watched as well as docs/.
 serve address="127.0.0.1:8000":
-    uvx --with-requirements docs/requirements.txt mkdocs serve --strict --dev-addr {{address}} --watch regulate/examples --watch regulate-firmware/src
+    uvx --with-requirements docs/requirements.txt mkdocs serve --strict --dev-addr {{address}} --watch regulate-examples --watch regulate/tests
 
 # Any std use in the core fails to link. Then the PID firmware example is linted for the target,
 # built and measured.
@@ -92,7 +99,9 @@ bare-metal:
     cargo build -p regulate --no-default-features --features libm,serde --target thumbv7em-none-eabihf
     cargo clippy -p regulate-firmware --target thumbv7em-none-eabihf
     cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
-    size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware
+    cargo clippy -p regulate-motor-drive --target thumbv7em-none-eabihf
+    cargo build --profile firmware -p regulate-motor-drive --target thumbv7em-none-eabihf
+    size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware target/thumbv7em-none-eabihf/firmware/regulate-motor-drive
 
 # Needs `qemu-system-arm` (Debian and Ubuntu: `sudo apt install qemu-system-arm`).
 # PID firmware under QEMU (Cortex-M4F), checked against the same loop on the host.

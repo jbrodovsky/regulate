@@ -54,12 +54,6 @@ harness = false
 # Benchmarks use std, which `linear`, `geometric`, `allocation` and `Indi` need.
 required-features = ["std"]
 
-[[example]]
-name = "quadrotor_circle"
-# `geometric` needs `std` or `libm`, and required-features cannot say "either". The example runs
-# on the desktop, so it asks for std.
-required-features = ["std"]
-
 [lints]
 workspace = true
 

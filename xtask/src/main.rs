@@ -1,7 +1,7 @@
 //! Repository tooling for `regulate`, run as `cargo xtask <task>`.
 //!
-//! `cargo xtask doc-lint` checks that the doc comment of every public item in `regulate`
-//! follows the template in AGENTS.md ("Doc comments"): a one-line summary,
+//! `cargo xtask doc-lint` checks that the doc comment of every public item in `regulate` and
+//! `regulate-examples` follows the template in AGENTS.md ("Doc comments"): a one-line summary,
 //! optional details, then `# Arguments`, `# Returns`, `# Errors` and `# Examples` as the item
 //! needs them. rustdoc and clippy cannot check that structure on stable Rust, so this does.
 //!
@@ -26,7 +26,11 @@ use syn::{
 };
 
 /// Library crates whose public API `doc-lint` checks: (crate name, root file under the workspace).
-const CRATES: [(&str, &str); 1] = [("regulate", "regulate/src/lib.rs")];
+const CRATES: [(&str, &str); 3] = [
+    ("regulate", "regulate/src/lib.rs"),
+    ("regulate_examples", "regulate-examples/src/lib.rs"),
+    ("motor_drive", "regulate-examples/motor-drive/src/lib.rs"),
+];
 
 /// Crates allowed to appear in `regulate`'s public API (design.md decision 16). nalgebra is
 /// re-exported; simba, num-traits, num-complex, approx and typenum come with its types. serde

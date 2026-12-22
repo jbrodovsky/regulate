@@ -1,0 +1,33 @@
+[package]
+name = "regulate-firmware"
+description = "The DC motor speed loop on a Cortex-M4F: a no_std PID closes the loop and reports over semihosting."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# An example, never published.
+publish = false
+
+[[bin]]
+name = "regulate-firmware"
+test = false
+bench = false
+
+[dependencies]
+# No std and no features: a PI loop, the plant and the metrics need no float math library.
+regulate = { path = "../../regulate", default-features = false }
+# Without `std` the examples crate is only the motor and its design: no simulator, no plotting.
+regulate-examples = { path = "..", default-features = false }
+
+# The bare-metal runtime, for `thumbv7em-none-eabihf` only. On the host the binary runs the same
+# loop with std, which is what CI compares the QEMU run against.
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+panic-semihosting = { version = "0.6", features = ["exit"] }
+
+[lints]
+workspace = true
