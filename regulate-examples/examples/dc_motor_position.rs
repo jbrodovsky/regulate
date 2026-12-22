@@ -70,8 +70,12 @@ struct Servo {
     braked: bool,
 }
 
-impl Plant<f64, 3> for Servo {
-    fn derivative(&self, state: &[f64; 3], voltage: f64) -> [f64; 3] {
+impl Plant<f64> for Servo {
+    type State = [f64; 3];
+    type Input = f64;
+    type Output = f64;
+
+    fn derivative(&self, state: &[f64; 3], voltage: &f64) -> [f64; 3] {
         let [_, speed, current] = *state;
         let [angular_acceleration, current_rate] = self.motor.derivative(&[speed, current], voltage);
         if self.braked {
@@ -109,7 +113,7 @@ fn simulate(
         let [angle, speed, _] = state;
         let voltage = supply.clamp(control(angle, speed)?);
         response.record(f64::from(step) * TIME_STEP, servo.output(&state), voltage);
-        state = hold(&servo, &state, voltage, TIME_STEP, PLANT_SUBSTEPS);
+        state = hold(&servo, &state, &voltage, TIME_STEP, PLANT_SUBSTEPS);
     }
     Ok(response)
 }

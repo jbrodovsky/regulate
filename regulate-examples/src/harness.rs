@@ -2,7 +2,7 @@
 //!
 //! Every example uses the same few pieces, so its own file is about the controller:
 //!
-//! - [`simulate`] closes a loop around any single-input [`Plant`]
+//! - [`simulate`] closes a loop around any single-input, single-output [`Plant`]
 //! - [`Response`] is what it records: time, output and command, with step-response metrics
 //! - [`check`] turns a bound into an error, so CI fails when a result leaves it
 //! - [`Options`] reads `--figure` from the command line
@@ -402,12 +402,12 @@ impl Response {
 /// assert!(response.worst_error(9.0, |_| 0.0) < 2e-3);
 /// # Ok::<(), ControlError>(())
 /// ```
-pub fn simulate<P: Plant<f64, N>, const N: usize>(
+pub fn simulate<P: Plant<f64, Input = f64, Output = f64>>(
     plant: &P,
-    initial_state: [f64; N],
+    initial_state: P::State,
     time_step: f64,
     steps: u32,
-    mut control: impl FnMut(f64, [f64; N]) -> Result<f64, ControlError>,
+    mut control: impl FnMut(f64, P::State) -> Result<f64, ControlError>,
 ) -> Result<Response, ControlError> {
     let mut state = initial_state;
     let mut response = Response::default();
@@ -415,7 +415,7 @@ pub fn simulate<P: Plant<f64, N>, const N: usize>(
         let time = f64::from(step) * time_step;
         let command = control(time, state)?;
         response.record(time, plant.output(&state), command);
-        state = hold(plant, &state, command, time_step, PLANT_SUBSTEPS);
+        state = hold(plant, &state, &command, time_step, PLANT_SUBSTEPS);
     }
     Ok(response)
 }

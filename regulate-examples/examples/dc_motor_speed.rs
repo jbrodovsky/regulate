@@ -89,7 +89,7 @@ fn manual_to_automatic(
         if tracking {
             controller.track(setpoint, motor.output(&state), manual, TIME_STEP)?;
         }
-        state = hold(motor, &state, manual, TIME_STEP, PLANT_SUBSTEPS);
+        state = hold(motor, &state, &manual, TIME_STEP, PLANT_SUBSTEPS);
     }
     let automatic = controller.update(&setpoint, &motor.output(&state), TIME_STEP)?;
     Ok(Transfer { manual, automatic })

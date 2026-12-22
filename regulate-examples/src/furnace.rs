@@ -37,7 +37,7 @@ const ZERO_CELSIUS: f64 = 273.15;
 ///
 /// let kiln = Furnace::KILN;
 /// // The power that balances the losses holds the temperature.
-/// let [rate, _] = kiln.derivative(&[800.0, 800.0], kiln.heat_loss(800.0));
+/// let [rate, _] = kiln.derivative(&[800.0, 800.0], &kiln.heat_loss(800.0));
 /// assert!(rate.abs() < 1e-12);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -122,8 +122,12 @@ impl Furnace {
     // --8<-- [end:loss]
 }
 
-impl Plant<f64, 2> for Furnace {
-    fn derivative(&self, state: &[f64; 2], power: f64) -> [f64; 2] {
+impl Plant<f64> for Furnace {
+    type State = [f64; 2];
+    type Input = f64;
+    type Output = f64;
+
+    fn derivative(&self, state: &[f64; 2], power: &f64) -> [f64; 2] {
         let [temperature, measured] = *state;
         [
             (power - self.heat_loss(temperature)) / self.heat_capacity,

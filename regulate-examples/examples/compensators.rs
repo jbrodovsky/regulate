@@ -38,8 +38,12 @@ const RESONANCE: f64 = 20.0;
 #[derive(Debug, Clone, Copy)]
 struct FlexibleMachine;
 
-impl Plant<f64, 4> for FlexibleMachine {
-    fn derivative(&self, state: &[f64; 4], command: f64) -> [f64; 4] {
+impl Plant<f64> for FlexibleMachine {
+    type State = [f64; 4];
+    type Input = f64;
+    type Output = f64;
+
+    fn derivative(&self, state: &[f64; 4], command: &f64) -> [f64; 4] {
         let (damping, participation) = (0.01, 0.05);
         let [speed, force, mode, mode_rate] = *state;
         [

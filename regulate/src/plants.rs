@@ -1,14 +1,16 @@
 //! Canonical plant models and a fixed-step RK4 integrator.
 //!
-//! Each plant is a single-input, single-output continuous-time system
+//! A [`Plant`] is a continuous-time system
 //!
 //! ```math
 //! \dot{x} = f(x, u), \qquad y = h(x)
 //! ```
 //!
-//! with an $N$-element state $x$, an input $u$ and an output $y$, all in SI units. [`rk4_step`]
-//! advances any [`Plant`] by one time step with the input held constant (zero-order hold), which
-//! matches a discrete controller driving a continuous plant.
+//! with a state $x$, an input $u$ and an output $y$, all in SI units. Each plant chooses their
+//! types: the canonical plants here have one input and one output, so theirs are scalars and an
+//! array of states, while [`linear::ContinuousStateSpace`](crate::linear::ContinuousStateSpace)
+//! uses vectors for all three. [`rk4_step`] advances any plant by one time step with the input held
+//! constant (zero-order hold), which matches a discrete controller driving a continuous plant.
 //!
 //! # Examples
 //!
@@ -21,7 +23,7 @@
 //! let plant = FirstOrderLag::new(1.0, 0.5)?;
 //! let mut state = [0.0];
 //! for _ in 0..500 {
-//!     state = rk4_step(&plant, &state, 1.0, 0.001);
+//!     state = rk4_step(&plant, &state, &1.0, 0.001);
 //! }
 //! assert!((plant.output(&state) - (1.0 - (-1.0_f64).exp())).abs() < 1e-9);
 //! # Ok::<(), ControlError>(())
@@ -29,7 +31,80 @@
 
 use crate::{ControlError, Real};
 
-/// A continuous-time SISO plant $\dot{x} = f(x, u)$, $y = h(x)$ with $N$ states.
+/// A state that an integrator can move: the array or vector a [`Plant`] keeps its states in.
+///
+/// Implemented for `[T; N]` and, with the `std` or `libm` feature, for nalgebra's `SVector`.
+/// Implement it for a struct of your own to give a plant's states names.
+///
+/// # Examples
+///
+/// ```
+/// use regulate::plants::StateVector;
+///
+/// #[derive(Clone, Copy)]
+/// struct Tank {
+///     level: f64,
+///     temperature: f64,
+/// }
+///
+/// impl StateVector<f64> for Tank {
+///     fn add_scaled(&self, rate: &Self, scale: f64) -> Self {
+///         Self {
+///             level: self.level + scale * rate.level,
+///             temperature: self.temperature + scale * rate.temperature,
+///         }
+///     }
+/// }
+///
+/// let filling = Tank { level: 0.1, temperature: -0.5 };
+/// let later = Tank { level: 1.0, temperature: 80.0 }.add_scaled(&filling, 10.0);
+/// assert_eq!((later.level, later.temperature), (2.0, 75.0));
+/// ```
+pub trait StateVector<T: Real>: Copy {
+    /// Returns $x + s v$, element by element.
+    ///
+    /// # Arguments
+    ///
+    /// * `rate` - The rate of change $v$, in the same type as the state.
+    /// * `scale` - The scale $s$, a time in seconds.
+    ///
+    /// # Returns
+    ///
+    /// The moved state.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::plants::StateVector;
+    ///
+    /// assert_eq!([1.0, 2.0].add_scaled(&[10.0, -10.0], 0.5), [6.0, -3.0]);
+    /// ```
+    #[must_use]
+    fn add_scaled(&self, rate: &Self, scale: T) -> Self;
+}
+
+impl<T: Real, const N: usize> StateVector<T> for [T; N] {
+    fn add_scaled(&self, rate: &Self, scale: T) -> Self {
+        let mut result = *self;
+        for (value, &derivative) in result.iter_mut().zip(rate) {
+            *value += scale * derivative;
+        }
+        result
+    }
+}
+
+#[cfg(any(feature = "std", feature = "libm"))]
+impl<T: Real + nalgebra::RealField, const N: usize> StateVector<T> for nalgebra::SVector<T, N> {
+    fn add_scaled(&self, rate: &Self, scale: T) -> Self {
+        self + rate * scale
+    }
+}
+
+/// A continuous-time plant $\dot{x} = f(x, u)$, $y = h(x)$.
+///
+/// A plant with one input and one output uses scalars for both, as the canonical ones do. A plant
+/// with several uses a vector, or a struct with named fields. The output has no direct term from
+/// the input: what a sensor reads depends on the state alone.
 ///
 /// # Examples
 ///
@@ -38,10 +113,43 @@ use crate::{ControlError, Real};
 ///
 /// let plant = DoubleIntegrator;
 /// // State [position, velocity]; a unit force accelerates it at 1 m/s².
-/// assert_eq!(plant.derivative(&[0.0, 2.0], 1.0), [2.0, 1.0]);
+/// assert_eq!(plant.derivative(&[0.0, 2.0], &1.0), [2.0, 1.0]);
 /// assert_eq!(plant.output(&[3.0, 2.0]), 3.0);
 /// ```
-pub trait Plant<T: Real, const N: usize> {
+///
+/// A cart that two motors push, one of them half as strong:
+///
+/// ```
+/// use nalgebra::Vector2;
+/// use regulate::plants::{rk4_step, Plant};
+///
+/// struct TwoMotorCart;
+///
+/// impl Plant<f64> for TwoMotorCart {
+///     type State = Vector2<f64>; // position, velocity
+///     type Input = Vector2<f64>; // the two forces
+///     type Output = f64;
+///
+///     fn derivative(&self, state: &Vector2<f64>, forces: &Vector2<f64>) -> Vector2<f64> {
+///         Vector2::new(state.y, forces.x + 0.5 * forces.y)
+///     }
+///
+///     fn output(&self, state: &Vector2<f64>) -> f64 {
+///         state.x
+///     }
+/// }
+///
+/// let state = rk4_step(&TwoMotorCart, &Vector2::zeros(), &Vector2::new(1.0, 2.0), 1.0);
+/// assert!((state - Vector2::new(1.0, 2.0)).norm() < 1e-12);
+/// ```
+pub trait Plant<T: Real> {
+    /// The state $x$.
+    type State: StateVector<T>;
+    /// The input $u$.
+    type Input;
+    /// The output $y$.
+    type Output;
+
     /// Returns the state derivative $\dot{x} = f(x, u)$.
     ///
     /// # Arguments
@@ -60,10 +168,10 @@ pub trait Plant<T: Real, const N: usize> {
     /// # use regulate::ControlError;
     ///
     /// let plant = FirstOrderLag::new(2.0, 0.5)?;
-    /// assert_eq!(plant.derivative(&[0.0], 1.0), [4.0]);
+    /// assert_eq!(plant.derivative(&[0.0], &1.0), [4.0]);
     /// # Ok::<(), ControlError>(())
     /// ```
-    fn derivative(&self, state: &[T; N], input: T) -> [T; N];
+    fn derivative(&self, state: &Self::State, input: &Self::Input) -> Self::State;
 
     /// Returns the measured output $y = h(x)$.
     ///
@@ -85,7 +193,7 @@ pub trait Plant<T: Real, const N: usize> {
     /// assert_eq!(plant.output(&[0.25]), 0.25);
     /// # Ok::<(), ControlError>(())
     /// ```
-    fn output(&self, state: &[T; N]) -> T;
+    fn output(&self, state: &Self::State) -> Self::Output;
 }
 
 /// Advances a plant by one time step with fourth-order Runge-Kutta, holding the input constant.
@@ -116,31 +224,19 @@ pub trait Plant<T: Real, const N: usize> {
 /// ```
 /// use regulate::plants::{rk4_step, DoubleIntegrator};
 ///
-/// let state = rk4_step(&DoubleIntegrator, &[0.0, 0.0], 2.0, 1.0);
+/// let state = rk4_step(&DoubleIntegrator, &[0.0, 0.0], &2.0, 1.0);
 /// assert_eq!(state, [1.0, 2.0]);
 /// ```
-pub fn rk4_step<T: Real, P: Plant<T, N>, const N: usize>(plant: &P, state: &[T; N], input: T, time_step: T) -> [T; N] {
+pub fn rk4_step<T: Real, P: Plant<T>>(plant: &P, state: &P::State, input: &P::Input, time_step: T) -> P::State {
     let half_step = T::HALF * time_step;
     let two = T::ONE + T::ONE;
     let sixth_step = time_step / (two + two + two);
     let k1 = plant.derivative(state, input);
-    let k2 = plant.derivative(&add_scaled(state, &k1, half_step), input);
-    let k3 = plant.derivative(&add_scaled(state, &k2, half_step), input);
-    let k4 = plant.derivative(&add_scaled(state, &k3, time_step), input);
-    let mut next = *state;
-    for ((((value, d1), d2), d3), d4) in next.iter_mut().zip(k1).zip(k2).zip(k3).zip(k4) {
-        *value += sixth_step * (d1 + two * d2 + two * d3 + d4);
-    }
-    next
-}
-
-/// Returns $x + s v$ element-wise.
-fn add_scaled<T: Real, const N: usize>(state: &[T; N], rate: &[T; N], scale: T) -> [T; N] {
-    let mut result = *state;
-    for (value, &derivative) in result.iter_mut().zip(rate) {
-        *value += scale * derivative;
-    }
-    result
+    let k2 = plant.derivative(&state.add_scaled(&k1, half_step), input);
+    let k3 = plant.derivative(&state.add_scaled(&k2, half_step), input);
+    let k4 = plant.derivative(&state.add_scaled(&k3, time_step), input);
+    let weighted_sum = k1.add_scaled(&k2, two).add_scaled(&k3, two).add_scaled(&k4, T::ONE);
+    state.add_scaled(&weighted_sum, sixth_step)
 }
 
 /// Returns `Ok(value)` if it is finite and strictly positive.
@@ -176,7 +272,7 @@ fn non_negative<T: Real>(value: T) -> Result<T, ControlError> {
 /// # use regulate::ControlError;
 ///
 /// let plant = FirstOrderLag::new(1.0, 2.0)?;
-/// assert_eq!(plant.derivative(&[1.0], 1.0), [0.0]);
+/// assert_eq!(plant.derivative(&[1.0], &1.0), [0.0]);
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -222,10 +318,14 @@ impl<T: Real> FirstOrderLag<T> {
     }
 }
 
-impl<T: Real> Plant<T, 1> for FirstOrderLag<T> {
-    fn derivative(&self, state: &[T; 1], input: T) -> [T; 1] {
+impl<T: Real> Plant<T> for FirstOrderLag<T> {
+    type State = [T; 1];
+    type Input = T;
+    type Output = T;
+
+    fn derivative(&self, state: &[T; 1], input: &T) -> [T; 1] {
         let [output] = *state;
-        [(self.gain * input - output) / self.time_constant]
+        [(self.gain * *input - output) / self.time_constant]
     }
 
     fn output(&self, state: &[T; 1]) -> T {
@@ -246,7 +346,7 @@ impl<T: Real> Plant<T, 1> for FirstOrderLag<T> {
 ///
 /// let plant = MassSpringDamper::new(2.0, 0.5, 8.0)?;
 /// // At rest, displaced 1 m: the spring pulls back at k/m = 4 m/s².
-/// assert_eq!(plant.derivative(&[1.0, 0.0], 0.0), [0.0, -4.0]);
+/// assert_eq!(plant.derivative(&[1.0, 0.0], &0.0), [0.0, -4.0]);
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -292,10 +392,14 @@ impl<T: Real> MassSpringDamper<T> {
     }
 }
 
-impl<T: Real> Plant<T, 2> for MassSpringDamper<T> {
-    fn derivative(&self, state: &[T; 2], input: T) -> [T; 2] {
+impl<T: Real> Plant<T> for MassSpringDamper<T> {
+    type State = [T; 2];
+    type Input = T;
+    type Output = T;
+
+    fn derivative(&self, state: &[T; 2], input: &T) -> [T; 2] {
         let [position, velocity] = *state;
-        let acceleration = (input - self.damping * velocity - self.stiffness * position) / self.mass;
+        let acceleration = (*input - self.damping * velocity - self.stiffness * position) / self.mass;
         [velocity, acceleration]
     }
 
@@ -314,15 +418,19 @@ impl<T: Real> Plant<T, 2> for MassSpringDamper<T> {
 /// ```
 /// use regulate::plants::{DoubleIntegrator, Plant};
 ///
-/// assert_eq!(DoubleIntegrator.derivative(&[0.0, 1.0], -1.0), [1.0, -1.0]);
+/// assert_eq!(DoubleIntegrator.derivative(&[0.0, 1.0], &-1.0), [1.0, -1.0]);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DoubleIntegrator;
 
-impl<T: Real> Plant<T, 2> for DoubleIntegrator {
-    fn derivative(&self, state: &[T; 2], input: T) -> [T; 2] {
+impl<T: Real> Plant<T> for DoubleIntegrator {
+    type State = [T; 2];
+    type Input = T;
+    type Output = T;
+
+    fn derivative(&self, state: &[T; 2], input: &T) -> [T; 2] {
         let [_, velocity] = *state;
-        [velocity, input]
+        [velocity, *input]
     }
 
     fn output(&self, state: &[T; 2]) -> T {
@@ -348,7 +456,7 @@ impl<T: Real> Plant<T, 2> for DoubleIntegrator {
 ///
 /// let motor = DcMotor::new(0.01, 0.1, 0.01, 1.0, 0.5)?;
 /// // At rest, 1 V drives current up at V / L = 2 A/s.
-/// assert_eq!(motor.derivative(&[0.0, 0.0], 1.0), [0.0, 2.0]);
+/// assert_eq!(motor.derivative(&[0.0, 0.0], &1.0), [0.0, 2.0]);
 /// # Ok::<(), ControlError>(())
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -422,11 +530,15 @@ impl<T: Real> DcMotor<T> {
     }
 }
 
-impl<T: Real> Plant<T, 2> for DcMotor<T> {
-    fn derivative(&self, state: &[T; 2], input: T) -> [T; 2] {
+impl<T: Real> Plant<T> for DcMotor<T> {
+    type State = [T; 2];
+    type Input = T;
+    type Output = T;
+
+    fn derivative(&self, state: &[T; 2], input: &T) -> [T; 2] {
         let [speed, current] = *state;
         let angular_acceleration = (self.motor_constant * current - self.friction * speed) / self.inertia;
-        let current_rate = (input - self.resistance * current - self.motor_constant * speed) / self.inductance;
+        let current_rate = (*input - self.resistance * current - self.motor_constant * speed) / self.inductance;
         [angular_acceleration, current_rate]
     }
 
@@ -440,15 +552,15 @@ impl<T: Real> Plant<T, 2> for DcMotor<T> {
 mod tests {
     use super::*;
 
-    fn simulate<P: Plant<f64, N>, const N: usize>(
+    fn simulate<P: Plant<f64, Input = f64>>(
         plant: &P,
-        mut state: [f64; N],
+        mut state: P::State,
         input: f64,
         time_step: f64,
         steps: u32,
-    ) -> [f64; N] {
+    ) -> P::State {
         for _ in 0..steps {
-            state = rk4_step(plant, &state, input, time_step);
+            state = rk4_step(plant, &state, &input, time_step);
         }
         state
     }

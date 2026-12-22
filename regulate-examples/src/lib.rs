@@ -82,16 +82,16 @@ pub mod rigid_body;
 /// use regulate::plants::DoubleIntegrator;
 /// use regulate_examples::hold;
 ///
-/// let state: [f64; 2] = hold(&DoubleIntegrator, &[0.0, 0.0], 2.0, 1.0, 4);
+/// let state: [f64; 2] = hold(&DoubleIntegrator, &[0.0, 0.0], &2.0, 1.0, 4);
 /// assert!((state[0] - 1.0).abs() < 1e-12);
 /// ```
-pub fn hold<T: Real + From<u16>, P: Plant<T, N>, const N: usize>(
+pub fn hold<T: Real + From<u16>, P: Plant<T>>(
     plant: &P,
-    state: &[T; N],
-    input: T,
+    state: &P::State,
+    input: &P::Input,
     time_step: T,
     substeps: u16,
-) -> [T; N] {
+) -> P::State {
     let substep = time_step / T::from(substeps);
     (0..substeps).fold(*state, |state, _| rk4_step(plant, &state, input, substep))
 }

@@ -53,59 +53,55 @@ const fn effectiveness() -> Matrix2x4<f64> {
 }
 // --8<-- [end:effectiveness]
 
-/// The pitch axis with the surfaces' total pitch acceleration as its input.
+/// The airframe's roll and pitch axes, with the surfaces' total roll and pitch accelerations as its
+/// two inputs and the roll and pitch rates as its two outputs.
 #[derive(Debug, Clone, Copy)]
-struct PitchAxis;
+struct Airframe;
 
-impl Plant<f64, 2> for PitchAxis {
-    fn derivative(&self, state: &[f64; 2], control_acceleration: f64) -> [f64; 2] {
-        Aerodynamics::AIRFRAME.short_period(AIRSPEED, *state, control_acceleration)
+impl Plant<f64> for Airframe {
+    /// Angle of attack (rad), pitch rate and roll rate (rad/s).
+    type State = [f64; 3];
+    type Input = Vector2<f64>;
+    type Output = Vector2<f64>;
+
+    fn derivative(&self, state: &[f64; 3], control_acceleration: &Vector2<f64>) -> [f64; 3] {
+        let [angle_of_attack, pitch_rate, roll_rate] = *state;
+        let [angle_of_attack_rate, pitch_acceleration] =
+            Aerodynamics::AIRFRAME.short_period(AIRSPEED, [angle_of_attack, pitch_rate], control_acceleration.y);
+        let roll_acceleration = control_acceleration.x - ROLL_DAMPING * roll_rate;
+        [angle_of_attack_rate, pitch_acceleration, roll_acceleration]
     }
 
-    fn output(&self, state: &[f64; 2]) -> f64 {
-        let [_, pitch_rate] = *state;
-        pitch_rate
-    }
-}
-
-/// The roll axis with the surfaces' total roll acceleration as its input.
-#[derive(Debug, Clone, Copy)]
-struct RollAxis;
-
-impl Plant<f64, 1> for RollAxis {
-    fn derivative(&self, state: &[f64; 1], control_acceleration: f64) -> [f64; 1] {
-        let [roll_rate] = *state;
-        [control_acceleration - ROLL_DAMPING * roll_rate]
-    }
-
-    fn output(&self, state: &[f64; 1]) -> f64 {
-        let [roll_rate] = *state;
-        roll_rate
+    fn output(&self, state: &[f64; 3]) -> Vector2<f64> {
+        let [_, pitch_rate, roll_rate] = *state;
+        Vector2::new(roll_rate, pitch_rate)
     }
 }
 
 /// The aircraft: its rotational state and where its surfaces are.
 #[derive(Debug, Clone, Copy, Default)]
 struct Aircraft {
-    /// The angle of attack and pitch rate, in rad and rad/s.
-    pitch: [f64; 2],
-    /// The roll rate, in rad/s.
-    roll: [f64; 1],
+    /// The state of the [`Airframe`].
+    state: [f64; 3],
     /// The surface deflections $\delta$, in radians.
     surfaces: Vector4<f64>,
 }
 
 impl Aircraft {
+    /// The angle of attack and pitch rate, in rad and rad/s.
+    const fn pitch(&self) -> [f64; 2] {
+        let [angle_of_attack, pitch_rate, _] = self.state;
+        [angle_of_attack, pitch_rate]
+    }
+
     /// The roll and pitch rates, in rad/s.
     fn rates(&self) -> Vector2<f64> {
-        Vector2::new(RollAxis.output(&self.roll), PitchAxis.output(&self.pitch))
+        Airframe.output(&self.state)
     }
 
     /// The roll and pitch accelerations, in rad/s².
     fn accelerations(&self) -> Vector2<f64> {
-        let control = effectiveness() * self.surfaces;
-        let [roll] = RollAxis.derivative(&self.roll, control.x);
-        let [_, pitch] = PitchAxis.derivative(&self.pitch, control.y);
+        let [_, pitch, roll] = Airframe.derivative(&self.state, &(effectiveness() * self.surfaces));
         Vector2::new(roll, pitch)
     }
 
@@ -116,9 +112,7 @@ impl Aircraft {
         if jammed {
             self.surfaces.x = JAMMED_AT.to_radians();
         }
-        let control = effectiveness() * self.surfaces;
-        self.pitch = rk4_step(&PitchAxis, &self.pitch, control.y, TIME_STEP);
-        self.roll = rk4_step(&RollAxis, &self.roll, control.x, TIME_STEP);
+        self.state = rk4_step(&Airframe, &self.state, &(effectiveness() * self.surfaces), TIME_STEP);
     }
 }
 
@@ -263,7 +257,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // --8<-- [start:inversion]
     // Plain inversion: subtract the modelled dynamics from the desired acceleration.
     let inversion = fly(|desired, aircraft| {
-        let [_, pitch] = model.short_period(AIRSPEED, aircraft.pitch, 0.0);
+        let [_, pitch] = model.short_period(AIRSPEED, aircraft.pitch(), 0.0);
         let roll = -STABILITY_SCALE * ROLL_DAMPING * aircraft.rates().x;
         Ok(desired - Vector2::new(roll, pitch))
     })?;

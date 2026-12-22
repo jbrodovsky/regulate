@@ -16,8 +16,12 @@ struct Motor {
     time_constant: f64, // seconds
 }
 
-impl Plant<f64, 1> for Motor {
-    fn derivative(&self, state: &[f64; 1], voltage: f64) -> [f64; 1] {
+impl Plant<f64> for Motor {
+    type State = [f64; 1];
+    type Input = f64;
+    type Output = f64;
+
+    fn derivative(&self, state: &[f64; 1], voltage: &f64) -> [f64; 1] {
         let [speed] = *state;
         [(self.gain * voltage - speed) / self.time_constant]
     }
@@ -51,7 +55,7 @@ fn run() -> Result<StepMetrics<f64>, ControlError> {
             Ok(command) => voltage = command, // finite, and within ±12 V
             Err(error) => eprintln!("bad sample, holding the last command: {error}"),
         }
-        state = rk4_step(&motor, &state, voltage, time_step);
+        state = rk4_step(&motor, &state, &voltage, time_step);
     }
 
     step_metrics(&times, &speeds, setpoint, &StepConfig::default())

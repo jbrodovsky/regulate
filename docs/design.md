@@ -181,6 +181,18 @@ the two crates are meant to feel like one stack.
     Nucleo-F446RE, which CI can only build. Figures are committed as SVG, drawn by the examples
     themselves, so a diff shows a change in behavior.
 
+23. **Plant shape** (#76, James 2026-12-21): `plants::Plant<T>` has associated `State`, `Input` and
+    `Output` types, like `Controller`, so a state-feedback controller's vectors pass straight to
+    `rk4_step`. The scalar stays a parameter, not an associated type, because one plant can serve
+    both `f32` and `f64` (`DoubleIntegrator` has no parameters to tell them apart).
+    - `plants::StateVector` is the one operation RK4 needs, $x + s v$. It is implemented for arrays
+      and `SVector`, and is open so a plant can use a struct with named states.
+    - `Plant` keeps $y = h(x)$, with no direct term from the input. `ContinuousStateSpace`
+      implements it with $y = C x$, and a model with $D \ne 0$ adds $D u$ itself.
+    - Rejected: associated input and output with array states (vectors would still convert every
+      step), and const input and output counts (one-input plants would wrap every number in an
+      array).
+
 ## Open
 
 - **MPC solver trait** (after v1). The minimum interface that both an embedded QP solver and a

@@ -47,20 +47,16 @@ impl Controller for Relay {
 
 // --8<-- [start:generic_loop]
 /// Closes a loop around any plant, with any controller of one output and one command.
-fn close_loop<C, P, const N: usize>(
-    controller: &mut C,
-    plant: &P,
-    setpoint: f64,
-    time_step: f64,
-) -> Result<f64, ControlError>
+fn close_loop<C, P>(controller: &mut C, plant: &P, setpoint: f64, time_step: f64) -> Result<f64, ControlError>
 where
     C: Controller<Scalar = f64, Setpoint = f64, Measurement = f64, Output = f64>,
-    P: Plant<f64, N>,
+    P: Plant<f64, Input = f64, Output = f64>,
+    P::State: Default,
 {
-    let mut state = [0.0; N];
+    let mut state = P::State::default();
     for _ in 0..5_000 {
         let command = controller.update(&setpoint, &plant.output(&state), time_step)?;
-        state = rk4_step(plant, &state, command, time_step);
+        state = rk4_step(plant, &state, &command, time_step);
     }
     Ok(plant.output(&state))
 }
@@ -119,7 +115,7 @@ fn metrics() -> Result<StepMetrics<f64>, ControlError> {
         times.push(f64::from(step) * 1e-3);
         outputs.push(output);
         let command = controller.update(&1.0, &output, 1e-3)?;
-        state = rk4_step(&plant, &state, command, 1e-3);
+        state = rk4_step(&plant, &state, &command, 1e-3);
     }
     let metrics = step_metrics(&times, &outputs, 1.0, &StepConfig::default())?;
     // k_p = 2 and k_i = k_p / τ cancel the lag, which leaves a time constant of 0.25 s:

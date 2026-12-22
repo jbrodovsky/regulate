@@ -86,7 +86,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             worst_position = worst_position.max((position - upright.x).abs());
             worst_angle = worst_angle.max(angle.abs().to_degrees());
         }
-        state = hold(&CartPole::ON_THE_LEVEL, &state, force.x, TIME_STEP, 10);
+        state = hold(&CartPole::ON_THE_LEVEL, &state, &force.x, TIME_STEP, 10);
     }
 
     println!("while balancing, after 5 s");

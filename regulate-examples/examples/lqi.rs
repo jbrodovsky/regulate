@@ -26,8 +26,12 @@ const DISTURBANCE: f64 = -0.5;
 #[derive(Debug, Clone, Copy)]
 struct CartOnSlope;
 
-impl Plant<f64, 2> for CartOnSlope {
-    fn derivative(&self, state: &[f64; 2], force: f64) -> [f64; 2] {
+impl Plant<f64> for CartOnSlope {
+    type State = [f64; 2];
+    type Input = f64;
+    type Output = f64;
+
+    fn derivative(&self, state: &[f64; 2], force: &f64) -> [f64; 2] {
         let [_, velocity] = *state;
         [velocity, force + DISTURBANCE]
     }
