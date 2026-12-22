@@ -724,13 +724,11 @@ dependencies = [
 
 [[package]]
 name = "estimate"
-version = "0.3.0"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b40a7b92010b596111002be64559d82f7af23a3a2000fe06d98b0258fa636860"
+checksum = "07b48d61acafc4510ebbb358351bdbcca69a14e0a686c9cab8a4e9b55ceb832e"
 dependencies = [
- "approx",
  "nalgebra",
- "num-traits",
  "rand_core 0.10.1",
 ]
 
