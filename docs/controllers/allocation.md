@@ -35,8 +35,8 @@ $$
 with a large $\gamma$ so meeting $\nu$ dominates, and $u_p$ a preferred (trim) command. See
 [benchmarks](../benchmarks.md) for what each costs per step.
 
-Keep $\gamma W_\nu^2 / W_u^2$ below about $10^5$. With four actuators and much larger ratios the
-solver loses accuracy, and can return `NotConverged` or a wrong command.
+Keep $\gamma W_\nu^2 / W_u^2$ at or below $10^{12}$ in `f64` and $10^5$ in `f32`. Far above that the
+actuator weights are lost to rounding, and the solver returns `NotConverged`.
 
 ## Example
 

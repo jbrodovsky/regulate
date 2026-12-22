@@ -31,7 +31,7 @@
 //! # Ok::<(), ControlError>(())
 //! ```
 
-use nalgebra::{RealField, SMatrix, SVector};
+use nalgebra::{Cholesky, RealField, SMatrix, SVector};
 
 use crate::linear::check_finite;
 use crate::{ControlError, OutputLimits, Real};
@@ -240,6 +240,10 @@ enum Activity {
 /// Hessian $H = \gamma B^\top W_\nu^2 B + W_u^2$. Unlike the pseudo-inverse methods, it degrades
 /// gracefully when $\nu$ is unattainable, trading axes by $W_\nu$.
 ///
+/// $H$ is as ill-conditioned as $\gamma W_\nu^2 / W_u^2$ is large, for effectiveness entries near
+/// one. Keep that ratio at or below $10^{12}$ in `f64` and $10^5$ in `f32`. Far above it the
+/// actuator weights are lost to rounding, and the result is [`ControlError::NotConverged`].
+///
 /// # Arguments
 ///
 /// * `config` - The weights $W_\nu$, $W_u$, preferred commands $u_p$ and priority $\gamma$.
@@ -294,17 +298,23 @@ pub fn weighted_least_squares<T: Real + RealField, const N: usize, const M: usiz
     let mut command = config.preferred;
     clamp_all(&mut command, limits);
     let mut activity = [Activity::Free; M];
+    // The gradient is a difference of large terms. A multiplier smaller than its rounding error
+    // has no meaningful sign, and releasing its actuator could repeat the same steps forever.
+    let two = T::ONE + T::ONE;
+    let tolerance = two * two * T::default_epsilon();
     for _ in 0..MAX_ACTIVE_SET_STEPS {
         let target = solve_working_set(&hessian, &linear_term, &command, &activity)?;
         if let Some((step, blocking, bound)) = blocking_step(&command, &target, limits) {
             command += (target - command) * step;
+            hold_at_bound(&mut command, blocking, bound, limits);
             set_activity(&mut activity, blocking, bound);
             clamp_all(&mut command, limits);
             continue;
         }
         command = target;
         let gradient = hessian * command - linear_term;
-        match worst_multiplier(&gradient, &activity) {
+        let rounding = (hessian.abs() * command.abs() + linear_term.abs()) * tolerance;
+        match worst_multiplier(&gradient, &rounding, &activity) {
             Some(index) => set_activity(&mut activity, index, Activity::Free),
             None => return Ok(command),
         }
@@ -336,17 +346,31 @@ fn check_wls_inputs<T: Real + RealField, const N: usize, const M: usize>(
     }
 }
 
-/// Minimizes over the free actuators with the held ones fixed: solves $H u = g$ with each held
-/// row replaced by $u_i = u_{i,\text{current}}$.
+/// Minimizes over the free actuators with the held ones fixed.
+///
+/// With the actuators split into free ($f$) and held ($h$), it solves
+///
+/// ```math
+/// H_{ff} u_f = g_f - H_{fh} u_h
+/// ```
+///
+/// The held rows and columns become those of the identity, which keeps the system symmetric
+/// positive definite for a Cholesky solve. An explicit inverse is not accurate enough: $H$ is as
+/// ill-conditioned as the priority is large. The held entries are returned unchanged, so they
+/// stay exactly on their bounds.
 fn solve_working_set<T: Real + RealField, const M: usize>(
     hessian: &SMatrix<T, M, M>,
     linear_term: &SVector<T, M>,
     command: &SVector<T, M>,
     activity: &[Activity; M],
 ) -> Result<SVector<T, M>, ControlError> {
-    let is_held = |row: usize| activity.get(row).is_some_and(|state| *state != Activity::Free);
+    let is_held = |index: usize| activity.get(index).is_some_and(|state| *state != Activity::Free);
+    let held_command = SVector::<T, M>::from_fn(|row, _| {
+        let held = command.get(row).filter(|_| is_held(row));
+        held.copied().unwrap_or(T::ZERO)
+    });
     let system = SMatrix::<T, M, M>::from_fn(|row, column| {
-        if !is_held(row) {
+        if !is_held(row) && !is_held(column) {
             hessian.get((row, column)).copied().unwrap_or(T::ZERO)
         } else if row == column {
             T::ONE
@@ -354,14 +378,31 @@ fn solve_working_set<T: Real + RealField, const M: usize>(
             T::ZERO
         }
     });
+    let reduced_term = linear_term - hessian * held_command;
     let right_side = SVector::<T, M>::from_fn(|row, _| {
-        let source = if is_held(row) { command } else { linear_term };
+        let source = if is_held(row) { &held_command } else { &reduced_term };
         source.get(row).copied().unwrap_or(T::ZERO)
     });
-    let inverse = system.try_inverse().ok_or(ControlError::NotConverged)?;
-    let target = inverse * right_side;
+    let factor = Cholesky::new(system).ok_or(ControlError::NotConverged)?;
+    let target = factor.solve(&right_side);
     check_finite(&target).map_err(|_| ControlError::NotConverged)?;
     Ok(target)
+}
+
+/// Puts the blocking actuator exactly on the bound it hit; the step only reaches it to rounding.
+fn hold_at_bound<T: Real + RealField, const M: usize>(
+    command: &mut SVector<T, M>,
+    index: usize,
+    bound: Activity,
+    limits: &[OutputLimits<T>; M],
+) {
+    if let (Some(entry), Some(channel_limits)) = (command.get_mut(index), limits.get(index)) {
+        *entry = match bound {
+            Activity::Free => *entry,
+            Activity::Lower => channel_limits.lower(),
+            Activity::Upper => channel_limits.upper(),
+        };
+    }
 }
 
 /// Returns the largest step $\alpha < 1$ toward `target` that stays feasible, the actuator that
@@ -392,16 +433,17 @@ fn blocking_step<T: Real + RealField, const M: usize>(
 /// the wrong way) by the largest margin, if any.
 fn worst_multiplier<T: Real + RealField, const M: usize>(
     gradient: &SVector<T, M>,
+    rounding: &SVector<T, M>,
     activity: &[Activity; M],
 ) -> Option<usize> {
     let mut worst: Option<(T, usize)> = None;
-    for (index, (slope, state)) in gradient.iter().zip(activity.iter()).enumerate() {
+    for (index, ((slope, error), state)) in gradient.iter().zip(rounding.iter()).zip(activity.iter()).enumerate() {
         let violation = match state {
             Activity::Free => continue,
             Activity::Lower => -*slope,
             Activity::Upper => *slope,
         };
-        if violation > T::ZERO && worst.is_none_or(|(largest, _)| violation > largest) {
+        if violation > *error && worst.is_none_or(|(largest, _)| violation > largest) {
             worst = Some((violation, index));
         }
     }
@@ -418,7 +460,7 @@ fn set_activity<const M: usize>(activity: &mut [Activity; M], index: usize, stat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nalgebra::{Matrix2x3, Vector2, Vector3};
+    use nalgebra::{Matrix2, Matrix2x3, Matrix2x4, Vector2, Vector3, Vector4};
 
     fn three_actuators() -> Matrix2x3<f64> {
         Matrix2x3::new(1.0, 1.0, 1.0, 1.0, -1.0, 0.0)
@@ -499,5 +541,61 @@ mod tests {
             weighted_least_squares(&bad, &three_actuators(), &Vector2::zeros(), &limits),
             Err(ControlError::NonFinite)
         );
+    }
+
+    /// Four elevons for roll and pitch, as in the user guide's flying wing.
+    fn four_actuators() -> Matrix2x4<f64> {
+        Matrix2x4::new(-1.0, -0.6, 0.6, 1.0, 0.5, 0.8, 0.8, 0.5)
+    }
+
+    /// Priorities $\gamma$ from $10^2$ to $10^{12}$, with unit weights.
+    fn priorities() -> impl Iterator<Item = f64> {
+        (2..=12).map(|exponent| 10.0_f64.powi(exponent))
+    }
+
+    fn four_actuator_config(priority: f64) -> WlsConfig<f64, 2, 4> {
+        WlsConfig {
+            virtual_weights: Vector2::new(1.0, 1.0),
+            actuator_weights: Vector4::repeat(1.0),
+            preferred: Vector4::zeros(),
+            priority,
+        }
+    }
+
+    #[test]
+    fn weighted_least_squares_is_accurate_at_any_priority() {
+        // With unit weights the unconstrained optimum is u = B^T (B B^T + I / gamma)^-1 nu, whose
+        // 2x2 system is well conditioned at every priority.
+        let limits = [OutputLimits::symmetric(10.0).unwrap(); 4];
+        let effectiveness = four_actuators();
+        let desired = Vector2::new(0.7, -0.4);
+        for priority in priorities() {
+            let command =
+                weighted_least_squares(&four_actuator_config(priority), &effectiveness, &desired, &limits).unwrap();
+            let gram = effectiveness * effectiveness.transpose() + Matrix2::identity() / priority;
+            let exact = effectiveness.transpose() * gram.try_inverse().unwrap() * desired;
+            let error = (command - exact).abs().max();
+            assert!(error < 1e-3, "priority {priority:e}: error {error:e}");
+        }
+    }
+
+    #[test]
+    fn weighted_least_squares_is_accurate_with_a_saturated_actuator() {
+        // The first actuator is held at its limit, and the other three still meet the command.
+        let mut limits = [OutputLimits::symmetric(10.0).unwrap(); 4];
+        limits[0] = OutputLimits::symmetric(0.1).unwrap();
+        let effectiveness = four_actuators();
+        let desired = Vector2::new(0.7, -0.4);
+        for priority in priorities() {
+            let command =
+                weighted_least_squares(&four_actuator_config(priority), &effectiveness, &desired, &limits).unwrap();
+            let free = effectiveness.fixed_columns::<3>(1).into_owned();
+            let residual = desired - effectiveness.column(0) * command.x;
+            let gram = free * free.transpose() + Matrix2::identity() / priority;
+            let exact = free.transpose() * gram.try_inverse().unwrap() * residual;
+            let error = (command.fixed_rows::<3>(1) - exact).abs().max();
+            assert_eq!(command.x, -0.1);
+            assert!(error < 1e-3, "priority {priority:e}: error {error:e}");
+        }
     }
 }
