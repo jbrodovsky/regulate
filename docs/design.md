@@ -193,6 +193,16 @@ the two crates are meant to feel like one stack.
       step), and const input and output counts (one-input plants would wrap every number in an
       array).
 
+24. **Reference feedforward** (#74, James 2026-12-21): `StateFeedback::update_with_feedforward` adds
+    $u_r$ inside the saturation, as decision 12 does for `Pid`, and `update` is the same law with
+    $u_r = 0$. `DiscreteStateSpace::reference_gains` solves for the gains $N_x$ and $N_u$ once, so a
+    moving setpoint costs two small products per step.
+    - Only for plants with as many outputs as inputs. Other shapes need a least-squares choice
+      that belongs to the user.
+    - A plant that cannot hold its output (a zero at $z = 1$) is `InvalidParameter`. Rounding hides
+      the singularity from elimination, so it is detected by how much $X^{-1} X$ cancels, a measure
+      that does not depend on units.
+
 ## Open
 
 - **MPC solver trait** (after v1). The minimum interface that both an embedded QP solver and a

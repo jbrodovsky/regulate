@@ -28,6 +28,10 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Added
 
+- Reference feedforward for state feedback (#74). `linear::StateFeedback` alone settles short of a
+  setpoint that takes a constant input to hold. `DiscreteStateSpace::reference_gains` solves for the
+  state and input that hold an output setpoint, as `linear::ReferenceGains`, and
+  `StateFeedback::update_with_feedforward` adds that input before saturation.
 - `plants::StateVector`, the operation `rk4_step` needs from a state: arrays, `SVector`, or a struct
   of your own.
 - `linear::ContinuousStateSpace` implements `Plant`, so a linear design can be simulated between
