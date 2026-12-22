@@ -43,7 +43,8 @@ $$
   switching term does all the work.
 
 Setpoint and measurement are `nonlinear::PhaseState { value, rate }`: the rate is measured or
-estimated by the caller, not differentiated inside.
+estimated by the caller, not differentiated inside. With only the value measured, a
+[`FilteredDerivative`](compensators.md) gives the rate.
 
 ## Example
 

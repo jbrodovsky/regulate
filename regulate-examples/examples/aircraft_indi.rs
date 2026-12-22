@@ -10,10 +10,11 @@ use std::error::Error;
 
 use nalgebra::{Matrix2, Matrix2x4, Vector2, Vector4};
 use regulate::allocation::{WlsConfig, weighted_least_squares};
+use regulate::compensator::LowPass;
 use regulate::nonlinear::{Indi, IndiMeasurement};
 use regulate::plants::{Plant, rk4_step};
 use regulate::{ControlError, Controller, OutputLimits};
-use regulate_examples::aircraft::{Aerodynamics, LowPass};
+use regulate_examples::aircraft::Aerodynamics;
 use regulate_examples::figure::{Color, Corner, Figure};
 use regulate_examples::harness::{Options, check};
 
@@ -31,8 +32,8 @@ const JAMMED_AT: f64 = 8.0;
 const TRAVEL: f64 = 20.0;
 /// The time constant of the surfaces' actuators, in seconds.
 const ACTUATOR_LAG: f64 = 0.04;
-/// The time constant of the filter on the measured acceleration, in seconds.
-const FILTER_LAG: f64 = 0.02;
+/// The cutoff $\omega_c$ of the filter on the measured acceleration, in rad/s: a lag of 20 ms.
+const CUTOFF: f64 = 50.0;
 /// The roll damping $L_p$, in 1/s.
 const ROLL_DAMPING: f64 = 3.0;
 /// The bandwidth of the rate loops, in rad/s.
@@ -268,14 +269,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     // the effectiveness, so here G = I and the actuator is the modelled moment.
     let authority = OutputLimits::symmetric(10.0)?;
     let mut indi = Indi::new(Matrix2::identity(), [authority; 2])?;
-    let mut filter = LowPass::new(FILTER_LAG)?;
+    // One filter design for all four, so that they are equally late.
+    let mut filters = [LowPass::new(CUTOFF)?; 4];
     let modelled_effectiveness = effectiveness() * EFFECTIVENESS_SCALE;
     let incremental = fly(|desired, aircraft| {
         let acceleration = aircraft.accelerations();
         let moment = modelled_effectiveness * aircraft.surfaces;
-        // One filter for both, so that they are equally late.
-        let [roll, pitch, roll_moment, pitch_moment] =
-            filter.update([acceleration.x, acceleration.y, moment.x, moment.y], TIME_STEP);
+        let mut samples = [acceleration.x, acceleration.y, moment.x, moment.y];
+        for (filter, sample) in filters.iter_mut().zip(&mut samples) {
+            *sample = filter.update(*sample, TIME_STEP)?;
+        }
+        let [roll, pitch, roll_moment, pitch_moment] = samples;
         let measurement = IndiMeasurement {
             acceleration: Vector2::new(roll, pitch),
             actuator: Vector2::new(roll_moment, pitch_moment),

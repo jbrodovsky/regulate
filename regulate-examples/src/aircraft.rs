@@ -12,7 +12,6 @@
 //! ```
 
 use regulate::plants::Plant;
-use regulate::{ControlError, Real};
 
 /// The airspeed at which the coefficients are given, in m/s.
 const REFERENCE_AIRSPEED: f64 = 60.0;
@@ -174,98 +173,5 @@ impl Plant<f64> for FlexiblePitchAxis {
     fn output(&self, state: &[f64; 6]) -> f64 {
         let [_, pitch_rate, _, _, bending_rate, _] = *state;
         pitch_rate - bending_rate
-    }
-}
-
-/// A first-order low-pass filter for a signal of $N$ channels.
-///
-/// ```math
-/// y_k = y_{k-1} + \frac{\Delta t}{T_f + \Delta t} (u_k - y_{k-1})
-/// ```
-///
-/// INDI needs the same filter on the measured acceleration and on the actuator positions, so that
-/// both are equally late. regulate has no such block yet
-/// ([issue #77](https://github.com/jbrodovsky/regulate/issues/77)).
-///
-/// # Examples
-///
-/// ```
-/// use regulate_examples::aircraft::LowPass;
-///
-/// let mut filter = LowPass::new(0.01)?;
-/// for _ in 0..100 {
-///     filter.update([1.0], 0.01);
-/// }
-/// let [settled] = filter.update([1.0], 0.01);
-/// assert!((settled - 1.0).abs() < 1e-9);
-/// # Ok::<(), regulate::ControlError>(())
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LowPass<const N: usize> {
-    /// The time constant $T_f$, in seconds.
-    time_constant: f64,
-    /// The last output $y_{k-1}$.
-    output: [f64; N],
-}
-
-impl<const N: usize> LowPass<N> {
-    /// Creates a filter at zero.
-    ///
-    /// # Arguments
-    ///
-    /// * `time_constant` - The time constant $T_f$, in seconds.
-    ///
-    /// # Returns
-    ///
-    /// The filter, with a zero output.
-    ///
-    /// # Errors
-    ///
-    /// [`ControlError::InvalidParameter`] unless the time constant is finite and positive.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use regulate_examples::aircraft::LowPass;
-    ///
-    /// assert!(LowPass::<1>::new(0.0).is_err());
-    /// ```
-    pub fn new(time_constant: f64) -> Result<Self, ControlError> {
-        if !Real::is_finite(time_constant) || time_constant <= 0.0 {
-            return Err(ControlError::InvalidParameter);
-        }
-        Ok(Self {
-            time_constant,
-            output: [0.0; N],
-        })
-    }
-
-    /// Filters one sample of every channel.
-    ///
-    /// # Arguments
-    ///
-    /// * `input` - The samples $u_k$.
-    /// * `time_step` - The time since the last sample $\Delta t$, in seconds.
-    ///
-    /// # Returns
-    ///
-    /// The filtered samples $y_k$.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use regulate_examples::aircraft::LowPass;
-    ///
-    /// let mut filter = LowPass::new(0.01)?;
-    /// // One period equal to the time constant goes half way.
-    /// assert_eq!(filter.update([2.0], 0.01), [1.0]);
-    /// # Ok::<(), regulate::ControlError>(())
-    /// ```
-    pub fn update(&mut self, input: [f64; N], time_step: f64) -> [f64; N] {
-        let weight = time_step / (self.time_constant + time_step);
-        for (output, sample) in self.output.iter_mut().zip(input) {
-            *output += weight * (sample - *output);
-        }
-        self.output
     }
 }

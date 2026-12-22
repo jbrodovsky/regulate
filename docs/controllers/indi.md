@@ -33,8 +33,11 @@ u = \operatorname{sat}\left(u_0 + G^{-1} (\nu - \dot{x}_0)\right)
 $$
 
 The unmodeled dynamics are already in $\dot{x}_0$, so only the control effectiveness $G$ needs
-a model. The desired acceleration $\nu$ usually comes from an outer linear loop. Filter
-$\dot{x}_0$ and $u_0$ with the same filter, or the increment is biased.
+a model. The desired acceleration $\nu$ usually comes from an outer linear loop.
+
+A measured acceleration is noisy, so it needs a filter, such as
+[`compensator::LowPass`](compensators.md). Put $u_0$ through the same filter, so that both describe the
+same moment. Otherwise the controller sees its last increment as missing, and commands it again.
 
 ## Example
 
@@ -45,7 +48,8 @@ An underwater vehicle turns against quadratic drag, $\dot{r} = -c r |r| + g u$
 --8<-- "regulate-examples/examples/indi.rs:inversion"
 ```
 
-INDI uses only the effectiveness $g$, and the measured angular acceleration:
+INDI uses only the effectiveness $g$, and an angular acceleration measured with 0.1 rad/s² of noise.
+The acceleration and the torque go through the same 20 rad/s low-pass filter:
 
 ```rust
 --8<-- "regulate-examples/examples/indi.rs:indi"
@@ -55,16 +59,17 @@ INDI uses only the effectiveness $g$, and the measured angular acceleration:
 
 | Setpoint | Plain inversion | INDI |
 |---:|---:|---:|
-| 0.5 rad/s | 0.41 | 0.50 |
-| 1.0 rad/s | 0.73 | 1.00 |
-| 1.5 rad/s | 1.00 | 1.50 |
-| 2.0 rad/s | 1.24 | 2.00 |
+| 0.5 rad/s | 0.414 | 0.495 |
+| 1.0 rad/s | 0.732 | 0.992 |
+| 1.5 rad/s | 1.000 | 1.492 |
+| 2.0 rad/s | 1.236 | 1.992 |
 
 The drag that the model lacks grows with the square of the rate, so inversion falls further behind
-at each step. INDI has the same first-order response at every rate.
+at each step. INDI has the same first-order response at every rate. The last 0.01 rad/s is the
+sensor's noise, which the filter cannot remove at frequencies the loop responds to.
 
-The simulated acceleration is perfect and immediate. A real one is noisy and filtered, and that
-filter is what limits the bandwidth.
+The matching filter on the torque matters. The first step needs 2.0 N·m, and with both signals
+filtered that is the peak. With only the acceleration filtered, the torque peaks at 5.4 N·m.
 
 ```sh
 cargo run -p regulate-examples --example indi

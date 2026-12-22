@@ -11,7 +11,8 @@ plots. All of them implement or feed the same [`Controller` interface](../concep
 3. **The plant changes with an operating point?** [Schedule](gain-scheduling.md) the gains on it.
 4. **You can measure something inside the plant,** such as a speed behind a position? Close a loop on it, in a
    [cascade](cascade.md).
-5. **One frequency causes the trouble?** Shape the loop with a [lead, lag or notch](compensators.md).
+5. **Noise, a setpoint that jumps, or one frequency that causes trouble?** Put a
+   [filter, rate limiter, lead-lag or notch](compensators.md) around the loop.
 6. **Several states or inputs, and a linear model?** Use [LQR](lqr.md), with
    [reference feedforward](lqr.md#reference-feedforward) for a setpoint that takes effort to hold, or
    [LQI](lqi.md) if there is a constant disturbance. Use [LQG](lqg.md) if some states are not measured, and
@@ -29,7 +30,7 @@ plots. All of them implement or feed the same [`Controller` interface](../concep
 | [Feedforward](feedforward.md) | inverse of the plant | one in, one out | with feedback | no |
 | [Gain scheduling](gain-scheduling.md) | at a few operating points | any gains | as scheduled | no |
 | [Cascades](cascade.md) | no | two loops | in each loop | no |
-| [Lead-lag and notch](compensators.md) | frequency response | one in, one out | no | yes |
+| [Filters and compensators](compensators.md) | frequency response | one in, one out | no | yes |
 | [Pole placement](pole-placement.md) | linear | full state, one input | no | yes |
 | [LQR](lqr.md) | linear | full state, any inputs | no | yes |
 | [LQI](lqi.md) | linear | full state, any inputs | yes | yes |
