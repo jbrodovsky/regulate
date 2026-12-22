@@ -8,6 +8,31 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `plants::Plant` supports any number of inputs and outputs (#76). It is now
+  `Plant<T>` with associated `State`, `Input` and `Output` types, and `derivative` and `rk4_step`
+  take the input by reference. To update an implementation with one input and one output:
+
+  ```rust
+  impl Plant<f64> for Motor {      // was Plant<f64, 1>
+      type State = [f64; 1];
+      type Input = f64;
+      type Output = f64;
+      fn derivative(&self, state: &[f64; 1], voltage: &f64) -> [f64; 1] { /* ... */ }
+      fn output(&self, state: &[f64; 1]) -> f64 { /* ... */ }
+  }
+  ```
+
+  Calls become `rk4_step(&plant, &state, &input, time_step)`.
+
+### Added
+
+- `plants::StateVector`, the operation `rk4_step` needs from a state: arrays, `SVector`, or a struct
+  of your own.
+- `linear::ContinuousStateSpace` implements `Plant`, so a linear design can be simulated between
+  its controller's updates.
+
 ### Fixed
 
 - `allocation::weighted_least_squares` converges on ordinary problems with saturated actuators

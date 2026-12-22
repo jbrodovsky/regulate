@@ -44,6 +44,7 @@
 
 use nalgebra::{Cholesky, Complex, RealField, SMatrix, SVector};
 
+use crate::plants::Plant;
 use crate::{ControlError, Controller, OutputLimits, Real};
 
 /// Number of Taylor terms in the scaled matrix exponential. With $\lVert A h \rVert_\infty \le 1/2$
@@ -686,6 +687,26 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contin
         }
         let (exponential, integral) = exponential_and_integral(&self.a, time_step)?;
         DiscreteStateSpace::new(exponential, integral * self.b, self.c, self.d, time_step)
+    }
+}
+
+/// The model as a [`Plant`], to simulate a design between its controller's updates.
+///
+/// [`Plant`] has no direct term from the input to the output, so its output here is $y = C x$. For
+/// a model with $D \ne 0$, add $D u$ to it.
+impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Plant<T>
+    for ContinuousStateSpace<T, N, M, P>
+{
+    type State = SVector<T, N>;
+    type Input = SVector<T, M>;
+    type Output = SVector<T, P>;
+
+    fn derivative(&self, state: &SVector<T, N>, input: &SVector<T, M>) -> SVector<T, N> {
+        self.a * state + self.b * input
+    }
+
+    fn output(&self, state: &SVector<T, N>) -> SVector<T, P> {
+        self.c * state
     }
 }
 
@@ -1590,7 +1611,10 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contro
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nalgebra::{Matrix1, Matrix1x2, Matrix2, Matrix2x1, Matrix3, Vector1, Vector2};
+    use crate::plants::rk4_step;
+    use nalgebra::{
+        Matrix1, Matrix1x2, Matrix2, Matrix2x1, Matrix2x4, Matrix3, Matrix4, Matrix4x2, Vector1, Vector2, Vector4,
+    };
 
     fn oscillator() -> ContinuousStateSpace<f64, 2, 1, 1> {
         // Undamped, ω = 2: ẋ1 = x2, ẋ2 = -4 x1 + u.
@@ -1631,6 +1655,51 @@ mod tests {
             state = discrete.next_state(&state, &Vector1::new(0.0)).unwrap();
         }
         assert!((state[0] - 2.0_f64.cos()).abs() < 1e-12);
+    }
+
+    /// Two carts joined by a spring and a damper, a force on each, both positions measured.
+    fn coupled_carts() -> ContinuousStateSpace<f64, 4, 2, 2> {
+        ContinuousStateSpace::new(
+            Matrix4::new(
+                0.0, 1.0, 0.0, 0.0, //
+                -2.0, -0.3, 2.0, 0.3, //
+                0.0, 0.0, 0.0, 1.0, //
+                4.0, 0.6, -4.0, -0.6,
+            ),
+            Matrix4x2::new(0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 2.0),
+            Matrix2x4::new(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0),
+            Matrix2::zeros(),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn rk4_on_a_multi_input_model_matches_its_discretization() {
+        let model = coupled_carts();
+        let discrete = model.discretize(0.1).unwrap();
+        let input = Vector2::new(1.5, -0.4);
+        let start = Vector4::new(0.2, -0.1, 0.0, 0.3);
+        let simulated = (0..100).fold(start, |state, _| rk4_step(&model, &state, &input, 1e-3));
+        let exact = discrete.next_state(&start, &input).unwrap();
+        assert!((simulated - exact).abs().max() < 1e-12);
+        assert_eq!(
+            Plant::output(&model, &simulated),
+            Vector2::new(simulated[0], simulated[2])
+        );
+    }
+
+    #[test]
+    fn lqr_regulates_a_simulated_multi_input_plant() {
+        let model = coupled_carts();
+        let discrete = model.discretize(0.02).unwrap();
+        let gain = lqr_gain(discrete.a(), discrete.b(), &Matrix4::identity(), &Matrix2::identity()).unwrap();
+        let mut controller = StateFeedback::new(gain, [OutputLimits::symmetric(5.0).unwrap(); 2]).unwrap();
+        let mut state = Vector4::new(1.0, 0.0, -0.5, 0.0);
+        for _ in 0..1_000 {
+            let command = controller.update(&Vector4::zeros(), &state, 0.02).unwrap();
+            state = (0..4).fold(state, |state, _| rk4_step(&model, &state, &command, 0.005));
+        }
+        assert!(state.norm() < 1e-6, "{state}");
     }
 
     #[test]

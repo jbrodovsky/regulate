@@ -75,7 +75,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         filter.predict(&process, &command)?;
         // --8<-- [end:loop]
         with_filter.record(time, position, command.x);
-        state = hold(&DoubleIntegrator, &state, command.x, TIME_STEP, 1);
+        state = hold(&DoubleIntegrator, &state, &command.x, TIME_STEP, 1);
     }
 
     // The same gain, fed the raw position and its finite difference.
@@ -90,7 +90,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         previous = measured;
         let command = controller.update(&target, &differenced, TIME_STEP)?;
         with_difference.record(f64::from(step) * TIME_STEP, position, command.x);
-        state = hold(&DoubleIntegrator, &state, command.x, TIME_STEP, 1);
+        state = hold(&DoubleIntegrator, &state, &command.x, TIME_STEP, 1);
     }
 
     let effort = |response: &Response| {

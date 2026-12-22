@@ -6,11 +6,15 @@ machinery that needs, in the same `no_std` form as the controllers.
 ## Plants
 
 [`plants::Plant`](https://docs.rs/regulate/latest/regulate/plants/trait.Plant.html) is a
-continuous-time model with $N$ states, one input and one output:
+continuous-time model with a state, an input and an output:
 
 $$
 \dot{x} = f(x, u), \qquad y = h(x)
 $$
+
+Each plant names the types of its `State`, `Input` and `Output`. With one input and one output they are
+an array and two numbers. With several, use nalgebra vectors, which are what the
+[model-based controllers](../controllers/lqr.md) take and return.
 
 Implement `derivative` and `output` for your own, as [Getting started](../getting-started.md)
 does, or use one of the canonical ones:
@@ -22,16 +26,14 @@ does, or use one of the canonical ones:
 | `DoubleIntegrator` | $\ddot{y} = u$ |
 | `DcMotor` | $J \dot{\omega} = K_t i - b \omega$, $L \dot{i} = V - R i - K_t \omega$ |
 
-`plants::rk4_step(&plant, &state, input, time_step)` advances any plant by one step of fourth-order
+`plants::rk4_step(&plant, &state, &input, time_step)` advances any plant by one step of fourth-order
 Runge-Kutta, with the input held constant as a digital controller holds it. If the plant has
 dynamics faster than the control period, take several smaller steps per update. The examples'
 [`hold`](../examples/harness.md) does that.
 
-!!! note "One input, one output"
-    `Plant` is for single-input, single-output models
-    ([#76](https://github.com/jbrodovsky/regulate/issues/76)). For several inputs, use a linear
-    model (below), or write the integrator yourself, as the
-    [quadrotor example](../examples/quadrotor.md) does.
+A state can also be a struct with named fields, if it implements `plants::StateVector`, the one
+operation the integrator needs. A state that is not a vector, such as the attitude of the
+[quadrotor example](../examples/quadrotor.md), needs its own integrator.
 
 ## State-space models
 
@@ -52,6 +54,10 @@ $$
 
 A digital controller holds its command constant between samples, so this is exact at the sample
 instants, not an approximation.
+
+`ContinuousStateSpace` is also a `Plant`, so `rk4_step` simulates it with the controller's own vectors.
+Do that to see what happens between samples, or to run the controller at another rate than the one it
+was designed for. Its output as a `Plant` is $C x$, without the $D u$ term.
 
 ```rust
 --8<-- "regulate/tests/concepts_guide.rs:discretize"

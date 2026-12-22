@@ -32,8 +32,12 @@ struct YawingVehicle {
     effectiveness: f64,
 }
 
-impl Plant<f64, 1> for YawingVehicle {
-    fn derivative(&self, state: &[f64; 1], torque: f64) -> [f64; 1] {
+impl Plant<f64> for YawingVehicle {
+    type State = [f64; 1];
+    type Input = f64;
+    type Output = f64;
+
+    fn derivative(&self, state: &[f64; 1], torque: &f64) -> [f64; 1] {
         let [rate] = *state;
         [-self.drag * rate * rate.abs() + self.effectiveness * torque]
     }
@@ -69,7 +73,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let inversion = simulate(&VEHICLE, [0.0], TIME_STEP, STEPS, |time, state| {
         let [rate] = state;
         let desired_acceleration = BANDWIDTH * (staircase(time) - rate);
-        let [modelled_drag] = MODEL.derivative(&state, 0.0);
+        let [modelled_drag] = MODEL.derivative(&state, &0.0);
         Ok(limits.clamp((desired_acceleration - modelled_drag) / MODEL.effectiveness))
     })?;
     // --8<-- [end:inversion]
@@ -82,7 +86,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let [rate] = state;
         let desired_acceleration = BANDWIDTH * (staircase(time) - rate);
         // What a gyro would give: the real acceleration, with the last torque still applied.
-        let [acceleration] = VEHICLE.derivative(&state, torque);
+        let [acceleration] = VEHICLE.derivative(&state, &torque);
         let measurement = IndiMeasurement {
             acceleration: Vector1::new(acceleration),
             actuator: Vector1::new(torque),

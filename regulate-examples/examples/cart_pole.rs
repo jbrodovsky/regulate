@@ -101,7 +101,7 @@ fn move_and_tilt(mut controller: Balancer) -> Result<Trace, ControlError> {
             slope,
             ..CartPole::ON_THE_LEVEL
         };
-        state = hold(&plant, &state, force, TIME_STEP, 10);
+        state = hold(&plant, &state, &force, TIME_STEP, 10);
     }
     // --8<-- [end:run]
     Ok(trace)
@@ -112,7 +112,7 @@ fn recovers(mut controller: Balancer, angle: f64) -> Result<bool, ControlError> 
     let mut state = [0.0, 0.0, angle.to_radians(), 0.0];
     for _ in 0..1_000 {
         let force = controller.update(0.0, &Vector4::from(state))?;
-        state = hold(&CartPole::ON_THE_LEVEL, &state, force, TIME_STEP, 10);
+        state = hold(&CartPole::ON_THE_LEVEL, &state, &force, TIME_STEP, 10);
         let [_, _, tilt, _] = state;
         if tilt.abs() > std::f64::consts::FRAC_PI_2 {
             return Ok(false); // The pole is on the track.

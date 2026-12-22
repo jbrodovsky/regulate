@@ -586,7 +586,7 @@ impl SimulatedMotor {
             self.state = [0.0; 2];
             return;
         }
-        self.state = hold(&self.plant, &self.state, duty.voltage(), TIME_STEP, 10);
+        self.state = hold(&self.plant, &self.state, &duty.voltage(), TIME_STEP, 10);
         let turned = self.speed() * TIME_STEP / core::f32::consts::TAU * COUNTS_PER_REVOLUTION;
         // The 16-bit counter wraps.
         self.position += turned;

@@ -148,8 +148,12 @@ impl FlexiblePitchAxis {
     const ELEVATOR_LAG: f64 = 0.04;
 }
 
-impl Plant<f64, 6> for FlexiblePitchAxis {
-    fn derivative(&self, state: &[f64; 6], command: f64) -> [f64; 6] {
+impl Plant<f64> for FlexiblePitchAxis {
+    type State = [f64; 6];
+    type Input = f64;
+    type Output = f64;
+
+    fn derivative(&self, state: &[f64; 6], command: &f64) -> [f64; 6] {
         let [angle_of_attack, pitch_rate, elevator, bending, bending_rate, airspeed] = *state;
         let airframe = Aerodynamics::AIRFRAME;
         let control = airframe.elevator_effectiveness(airspeed) * elevator;

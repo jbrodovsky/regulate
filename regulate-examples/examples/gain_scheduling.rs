@@ -59,8 +59,12 @@ impl RollAxis {
     }
 }
 
-impl Plant<f64, 3> for RollAxis {
-    fn derivative(&self, state: &[f64; 3], command: f64) -> [f64; 3] {
+impl Plant<f64> for RollAxis {
+    type State = [f64; 3];
+    type Input = f64;
+    type Output = f64;
+
+    fn derivative(&self, state: &[f64; 3], command: &f64) -> [f64; 3] {
         let [roll_rate, aileron, airspeed] = *state;
         [
             (Self::gain(airspeed) * aileron - roll_rate) / Self::time_constant(airspeed),

@@ -113,7 +113,7 @@ fn run(out: &mut impl Write, clock: &mut impl Clock) -> Result<Totals, Failure> 
         let voltage = controller.update(&SETPOINT, &speed, TIME_STEP)?;
         let end = clock.now();
         // On hardware: set the PWM duty cycle to voltage / SUPPLY_VOLTAGE.
-        state = hold(&motor, &state, voltage, TIME_STEP, PLANT_SUBSTEPS);
+        state = hold(&motor, &state, &voltage, TIME_STEP, PLANT_SUBSTEPS);
         totals.updates = totals.updates.saturating_add(1);
         totals.ticks += f64::from(clock.ticks(start, end));
         *time = f32::from(period) * TIME_STEP;

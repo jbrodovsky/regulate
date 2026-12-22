@@ -98,7 +98,7 @@ fn fly(
         // --8<-- [end:loop]
         flight.pitch_rate.push((time, pitch_rate));
         flight.elevator.push((time, elevator.to_degrees()));
-        state = hold(&axis, &state, elevator, TIME_STEP, 4);
+        state = hold(&axis, &state, &elevator, TIME_STEP, 4);
     }
     Ok(flight)
 }

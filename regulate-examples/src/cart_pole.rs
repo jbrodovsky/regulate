@@ -9,7 +9,7 @@
 //! use regulate_examples::hold;
 //!
 //! let upright_ish = [0.0, 0.0, 0.01, 0.0];
-//! let [_, _, angle, _] = hold(&CartPole::ON_THE_LEVEL, &upright_ish, 0.0, 0.5, 50);
+//! let [_, _, angle, _] = hold(&CartPole::ON_THE_LEVEL, &upright_ish, &0.0, 0.5, 50);
 //! assert!(angle > 0.05);
 //! ```
 
@@ -44,7 +44,7 @@ const GRAVITY: f64 = 9.81;
 /// use regulate_examples::cart_pole::CartPole;
 ///
 /// // A push to the right tips the pole to the left.
-/// let [_, acceleration, _, angular_acceleration] = CartPole::ON_THE_LEVEL.derivative(&[0.0; 4], 1.0);
+/// let [_, acceleration, _, angular_acceleration] = CartPole::ON_THE_LEVEL.derivative(&[0.0; 4], &1.0);
 /// assert!(acceleration > 0.0 && angular_acceleration < 0.0);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -119,8 +119,12 @@ impl CartPole {
     // --8<-- [end:linear]
 }
 
-impl Plant<f64, 4> for CartPole {
-    fn derivative(&self, state: &[f64; 4], force: f64) -> [f64; 4] {
+impl Plant<f64> for CartPole {
+    type State = [f64; 4];
+    type Input = f64;
+    type Output = f64;
+
+    fn derivative(&self, state: &[f64; 4], force: &f64) -> [f64; 4] {
         let [_, velocity, angle, angular_rate] = *state;
         let (sine, cosine) = angle.sin_cos();
         let normal_gravity = GRAVITY * self.slope.cos();
@@ -150,7 +154,7 @@ mod tests {
         let model = plant.linearized().unwrap();
         let state = Vector4::new(0.3, -0.2, 1e-4, 1e-4);
         let linear = model.a() * state + model.b() * 1e-3;
-        let nonlinear = Vector4::from(plant.derivative(&state.into(), 1e-3));
+        let nonlinear = Vector4::from(plant.derivative(&state.into(), &1e-3));
         assert!((linear - nonlinear).abs().max() < 1e-9);
     }
 
@@ -163,7 +167,7 @@ mod tests {
             ..CartPole::ON_THE_LEVEL
         };
         let holding_force = (plant.cart_mass + plant.bob_mass) * GRAVITY * slope.sin();
-        let rates = Vector4::from(plant.derivative(&[0.0, 0.0, slope, 0.0], holding_force));
+        let rates = Vector4::from(plant.derivative(&[0.0, 0.0, slope, 0.0], &holding_force));
         assert!(rates.abs().max() < 1e-12);
     }
 }
