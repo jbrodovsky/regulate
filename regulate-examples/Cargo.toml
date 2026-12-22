@@ -25,7 +25,7 @@ plotters = { version = "0.3", default-features = false, features = ["svg_backend
 
 [dev-dependencies]
 # The estimator of the LQG examples. The core crate does not depend on it (design.md decision 19).
-estimate = "0.3"
+estimate = "0.4"
 # Seeded sensor noise.
 rand = "0.10"
 rand_distr = "0.6"
