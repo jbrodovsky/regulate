@@ -86,10 +86,12 @@ api-audit:
 user-guide:
     uvx --with-requirements docs/requirements.txt mkdocs build --strict
 
-# Serve the user guide at http://127.0.0.1:8000, rebuilding on change (not a CI job). The snippets
-# extension pulls code from the examples and the firmware, so those are watched as well as docs/.
-serve address="127.0.0.1:8000":
-    uvx --with-requirements docs/requirements.txt mkdocs serve --strict --dev-addr {{address}} --watch regulate-examples --watch regulate/tests
+# Not a CI job. Opening site/index.html directly doesn't work: the pages link to directories, which
+# only a server turns into pages. `just serve 8123` picks another port. The snippets extension pulls
+# code from the examples and the core's tests, so those are watched as well as docs/.
+# Serve the user guide at http://localhost:8000/regulate/, rebuilding on save.
+serve port="8000":
+    uvx --with-requirements docs/requirements.txt mkdocs serve --livereload --dev-addr localhost:{{port}} --watch regulate-examples --watch regulate/tests
 
 # Any std use in the core fails to link. Then the PID firmware example is linted for the target,
 # built and measured.
