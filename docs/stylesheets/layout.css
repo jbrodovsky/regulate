@@ -1,0 +1,10 @@
+/* Page layout for the regulate user guide. Kept apart from brand.css, which is shared word for
+ * word with estimate and orientate.
+ */
+
+/* Wide enough for a 120-column line of code, the max_width in rustfmt.toml, between the two
+ * sidebars. Material's default of 61rem fits about 85. The estimate guide uses the same width.
+ */
+.md-grid {
+  max-width: 78rem;
+}

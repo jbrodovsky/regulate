@@ -37,6 +37,7 @@ minor version bump (0.x) may contain breaking changes.
 - Each controller in the user guide opens with a short theory section (the problem, the
   continuous-time law or optimization behind it, and its guarantees) before the details of the
   implementation.
+- The user guide's pages are wider, so 120-column lines of code fit without scrolling.
 
 ## [0.6.0] - 2026-12-14
 
