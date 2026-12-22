@@ -32,6 +32,9 @@ minor version bump (0.x) may contain breaking changes.
   setpoint that takes a constant input to hold. `DiscreteStateSpace::reference_gains` solves for the
   state and input that hold an output setpoint, as `linear::ReferenceGains`, and
   `StateFeedback::update_with_feedforward` adds that input before saturation.
+- Filters for the signals around a loop (#77): `compensator::LowPass`, `SecondOrderLowPass` and
+  `FilteredDerivative`, and `limits::RateLimiter` to ramp a setpoint. Each has a `reset_to` that
+  starts it settled at the first measurement.
 - `plants::StateVector`, the operation `rk4_step` needs from a state: arrays, `SVector`, or a struct
   of your own.
 - `linear::ContinuousStateSpace` implements `Plant`, so a linear design can be simulated between

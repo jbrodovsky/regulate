@@ -1,8 +1,15 @@
-//! Classical compensators: lead-lag and notch filters.
+//! Filters and classical compensators.
 //!
-//! Both are discretized from their continuous transfer functions with the Tustin (bilinear)
+//! - [`LowPass`] and [`SecondOrderLowPass`] take the noise out of a measurement.
+//! - [`FilteredDerivative`] turns a measurement into its rate.
+//! - [`LeadLag`] adds phase or low-frequency gain to a loop.
+//! - [`Notch`] removes one frequency.
+//!
+//! To ramp a setpoint, see [`limits::RateLimiter`](crate::limits::RateLimiter).
+//!
+//! All are discretized from their continuous transfer functions with the Tustin (bilinear)
 //! transform, prewarped so the discrete filter matches the continuous one exactly at a chosen
-//! frequency $\omega_0$:
+//! frequency $\omega_0$ (for the derivative, its lag alone):
 //!
 //! ```math
 //! s \leftarrow c \, \frac{1 - z^{-1}}{1 + z^{-1}}, \qquad
@@ -16,7 +23,7 @@
 //!
 //! The prewarp needs $\tan$, so this module needs the `std` or `libm` feature.
 //!
-//! Compensators shape a signal; they do not command an actuator, so they carry no output
+//! These blocks shape a signal; they do not command an actuator, so they carry no output
 //! limits. Saturate downstream, for example in the [`pid`](crate::pid) loop they feed.
 //!
 //! # Examples
@@ -70,6 +77,128 @@ struct FirstOrder<T> {
     a1: T,
 }
 
+/// The memory of a first-order filter in direct form I, with its coefficients cached.
+///
+/// ```math
+/// y_k = b_0 x_k + b_1 x_{k-1} - a_1 y_{k-1}
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct FirstOrderMemory<T: Real> {
+    /// The time step the coefficients were computed for, and the coefficients.
+    coefficients: Option<(T, FirstOrder<T>)>,
+    previous_input: T,
+    previous_output: T,
+}
+
+impl<T: Real> FirstOrderMemory<T> {
+    /// Returns a filter at zero, with no coefficients yet.
+    const fn new() -> Self {
+        Self {
+            coefficients: None,
+            previous_input: T::ZERO,
+            previous_output: T::ZERO,
+        }
+    }
+
+    /// Filters one sample, computing the coefficients only if the time step has changed.
+    fn update(
+        &mut self,
+        input: T,
+        time_step: T,
+        compute: impl FnOnce(T) -> Result<FirstOrder<T>, ControlError>,
+    ) -> Result<T, ControlError> {
+        if !input.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        let coefficients = match self.coefficients {
+            Some((cached_step, coefficients)) if cached_step == time_step => coefficients,
+            _ => compute(time_step)?,
+        };
+        let output =
+            coefficients.b0 * input + coefficients.b1 * self.previous_input - coefficients.a1 * self.previous_output;
+        if !output.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        self.coefficients = Some((time_step, coefficients));
+        self.settle_at(input, output);
+        Ok(output)
+    }
+
+    /// Sets the past input and output.
+    const fn settle_at(&mut self, input: T, output: T) {
+        self.previous_input = input;
+        self.previous_output = output;
+    }
+}
+
+/// Second-order discrete coefficients, normalized so $a_0 = 1$.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct SecondOrder<T> {
+    b0: T,
+    b1: T,
+    b2: T,
+    a1: T,
+    a2: T,
+}
+
+/// The memory of a second-order filter in direct form I, with its coefficients cached.
+///
+/// ```math
+/// y_k = b_0 x_k + b_1 x_{k-1} + b_2 x_{k-2} - a_1 y_{k-1} - a_2 y_{k-2}
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SecondOrderMemory<T: Real> {
+    /// The time step the coefficients were computed for, and the coefficients.
+    coefficients: Option<(T, SecondOrder<T>)>,
+    previous_inputs: [T; 2],
+    previous_outputs: [T; 2],
+}
+
+impl<T: Real> SecondOrderMemory<T> {
+    /// Returns a filter at zero, with no coefficients yet.
+    const fn new() -> Self {
+        Self {
+            coefficients: None,
+            previous_inputs: [T::ZERO; 2],
+            previous_outputs: [T::ZERO; 2],
+        }
+    }
+
+    /// Filters one sample, computing the coefficients only if the time step has changed.
+    fn update(
+        &mut self,
+        input: T,
+        time_step: T,
+        compute: impl FnOnce(T) -> Result<SecondOrder<T>, ControlError>,
+    ) -> Result<T, ControlError> {
+        if !input.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        let coefficients = match self.coefficients {
+            Some((cached_step, coefficients)) if cached_step == time_step => coefficients,
+            _ => compute(time_step)?,
+        };
+        let [input_1, input_2] = self.previous_inputs;
+        let [output_1, output_2] = self.previous_outputs;
+        let output = coefficients.b0 * input + coefficients.b1 * input_1 + coefficients.b2 * input_2
+            - coefficients.a1 * output_1
+            - coefficients.a2 * output_2;
+        if !output.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        self.coefficients = Some((time_step, coefficients));
+        self.previous_inputs = [input, input_1];
+        self.previous_outputs = [output, output_1];
+        Ok(output)
+    }
+
+    /// Sets every past input and output to one value: at rest there, for a unit DC gain.
+    const fn settle_at(&mut self, value: T) {
+        self.previous_inputs = [value; 2];
+        self.previous_outputs = [value; 2];
+    }
+}
+
 /// A lead-lag compensator $C(s) = k \frac{s/\omega_z + 1}{s/\omega_p + 1}$.
 ///
 /// A lead (phase advance) has $\omega_z < \omega_p$, a lag has $\omega_z > \omega_p$. The DC
@@ -96,9 +225,7 @@ pub struct LeadLag<T: Real> {
     gain: T,
     zero_frequency: T,
     pole_frequency: T,
-    coefficients: Option<(T, FirstOrder<T>)>,
-    previous_input: T,
-    previous_output: T,
+    memory: FirstOrderMemory<T>,
 }
 
 impl<T: Real> LeadLag<T> {
@@ -136,9 +263,7 @@ impl<T: Real> LeadLag<T> {
             gain,
             zero_frequency: positive(zero_frequency)?,
             pole_frequency: positive(pole_frequency)?,
-            coefficients: None,
-            previous_input: T::ZERO,
-            previous_output: T::ZERO,
+            memory: FirstOrderMemory::new(),
         })
     }
 
@@ -229,19 +354,9 @@ impl<T: Real> LeadLag<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub fn update(&mut self, input: T, time_step: T) -> Result<T, ControlError> {
-        if !input.is_finite() {
-            return Err(ControlError::NonFinite);
-        }
-        let coefficients = self.coefficients_for(time_step)?;
-        let output =
-            coefficients.b0 * input + coefficients.b1 * self.previous_input - coefficients.a1 * self.previous_output;
-        if !output.is_finite() {
-            return Err(ControlError::NonFinite);
-        }
-        self.coefficients = Some((time_step, coefficients));
-        self.previous_input = input;
-        self.previous_output = output;
-        Ok(output)
+        let parameters = *self;
+        self.memory
+            .update(input, time_step, |step| parameters.compute_coefficients(step))
     }
 
     /// Clears the filter memory to zero. Parameters are kept.
@@ -260,16 +375,7 @@ impl<T: Real> LeadLag<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub const fn reset(&mut self) {
-        self.previous_input = T::ZERO;
-        self.previous_output = T::ZERO;
-    }
-
-    /// Returns the cached coefficients if the time step is unchanged, else computes them.
-    fn coefficients_for(&self, time_step: T) -> Result<FirstOrder<T>, ControlError> {
-        match self.coefficients {
-            Some((cached_step, coefficients)) if cached_step == time_step => Ok(coefficients),
-            _ => self.compute_coefficients(time_step),
-        }
+        self.memory.settle_at(T::ZERO, T::ZERO);
     }
 
     /// Computes the prewarped Tustin coefficients for one time step.
@@ -285,16 +391,6 @@ impl<T: Real> LeadLag<T> {
             a1: (T::ONE - pole_ratio) / a0,
         })
     }
-}
-
-/// Second-order discrete coefficients, normalized so $a_0 = 1$.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-struct SecondOrder<T> {
-    b0: T,
-    b1: T,
-    b2: T,
-    a1: T,
-    a2: T,
 }
 
 /// A notch filter that removes a narrow band around $\omega_n$.
@@ -322,9 +418,7 @@ pub struct Notch<T: Real> {
     center_frequency: T,
     width: T,
     depth: T,
-    coefficients: Option<(T, SecondOrder<T>)>,
-    previous_inputs: [T; 2],
-    previous_outputs: [T; 2],
+    memory: SecondOrderMemory<T>,
 }
 
 impl<T: Real> Notch<T> {
@@ -368,9 +462,7 @@ impl<T: Real> Notch<T> {
             center_frequency,
             width,
             depth,
-            coefficients: None,
-            previous_inputs: [T::ZERO; 2],
-            previous_outputs: [T::ZERO; 2],
+            memory: SecondOrderMemory::new(),
         })
     }
 
@@ -463,22 +555,9 @@ impl<T: Real> Notch<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub fn update(&mut self, input: T, time_step: T) -> Result<T, ControlError> {
-        if !input.is_finite() {
-            return Err(ControlError::NonFinite);
-        }
-        let coefficients = self.coefficients_for(time_step)?;
-        let [input_1, input_2] = self.previous_inputs;
-        let [output_1, output_2] = self.previous_outputs;
-        let output = coefficients.b0 * input + coefficients.b1 * input_1 + coefficients.b2 * input_2
-            - coefficients.a1 * output_1
-            - coefficients.a2 * output_2;
-        if !output.is_finite() {
-            return Err(ControlError::NonFinite);
-        }
-        self.coefficients = Some((time_step, coefficients));
-        self.previous_inputs = [input, input_1];
-        self.previous_outputs = [output, output_1];
-        Ok(output)
+        let parameters = *self;
+        self.memory
+            .update(input, time_step, |step| parameters.compute_coefficients(step))
     }
 
     /// Clears the filter memory to zero. Parameters are kept.
@@ -497,16 +576,7 @@ impl<T: Real> Notch<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub const fn reset(&mut self) {
-        self.previous_inputs = [T::ZERO; 2];
-        self.previous_outputs = [T::ZERO; 2];
-    }
-
-    /// Returns the cached coefficients if the time step is unchanged, else computes them.
-    fn coefficients_for(&self, time_step: T) -> Result<SecondOrder<T>, ControlError> {
-        match self.coefficients {
-            Some((cached_step, coefficients)) if cached_step == time_step => Ok(coefficients),
-            _ => self.compute_coefficients(time_step),
-        }
+        self.memory.settle_at(T::ZERO);
     }
 
     /// Computes the prewarped Tustin coefficients for one time step.
@@ -528,6 +598,585 @@ impl<T: Real> Notch<T> {
             b2: (c_squared - zero_term + frequency_squared) / a0,
             a1: middle / a0,
             a2: (c_squared - pole_term + frequency_squared) / a0,
+        })
+    }
+}
+
+/// A first-order low-pass filter $H(s) = \frac{1}{s / \omega_c + 1}$.
+///
+/// It passes slow signals unchanged and attenuates those above the cutoff $\omega_c$, where the gain
+/// is $1 / \sqrt{2}$. The price is a lag of about $1 / \omega_c$ seconds. The Tustin transform is
+/// prewarped at $\omega_c$, with $r = c / \omega_c$:
+///
+/// ```math
+/// y_k = \frac{x_k + x_{k-1} - (1 - r) y_{k-1}}{1 + r}
+/// ```
+///
+/// # Examples
+///
+/// ```
+/// use regulate::compensator::LowPass;
+/// use regulate::ControlError;
+///
+/// let mut filter = LowPass::new(10.0_f64)?; // rad/s
+/// let mut output = 0.0;
+/// for _ in 0..100 {
+///     output = filter.update(1.0, 0.001)?;
+/// }
+/// // One time constant after a step, the output is about 63% of the way.
+/// assert!((output - 0.63).abs() < 0.01);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LowPass<T: Real> {
+    cutoff_frequency: T,
+    memory: FirstOrderMemory<T>,
+}
+
+impl<T: Real> LowPass<T> {
+    /// Creates a low-pass filter with zero state.
+    ///
+    /// # Arguments
+    ///
+    /// * `cutoff_frequency` - The cutoff $\omega_c$, in rad/s; positive.
+    ///
+    /// # Returns
+    ///
+    /// The filter.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if the cutoff is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if it is not positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::LowPass;
+    /// use regulate::ControlError;
+    ///
+    /// assert!(LowPass::new(50.0_f32).is_ok());
+    /// assert_eq!(LowPass::new(0.0), Err(ControlError::InvalidParameter));
+    /// ```
+    pub fn new(cutoff_frequency: T) -> Result<Self, ControlError> {
+        Ok(Self {
+            cutoff_frequency: positive(cutoff_frequency)?,
+            memory: FirstOrderMemory::new(),
+        })
+    }
+
+    /// Returns the cutoff frequency $\omega_c$, in rad/s.
+    ///
+    /// # Returns
+    ///
+    /// $\omega_c$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::LowPass;
+    /// use regulate::ControlError;
+    ///
+    /// assert_eq!(LowPass::new(50.0)?.cutoff_frequency(), 50.0);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn cutoff_frequency(&self) -> T {
+        self.cutoff_frequency
+    }
+
+    /// Filters one sample.
+    ///
+    /// # Arguments
+    ///
+    /// * `input` - The input $x_k$.
+    /// * `time_step` - The time $\Delta t_k$ since the previous update, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// The filtered sample $y_k$.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$ or the output would be, and
+    /// [`ControlError::InvalidParameter`] if `time_step` is not positive or reaches the Nyquist
+    /// limit $\omega_c \Delta t \ge \pi$. The state is unchanged on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::LowPass;
+    /// use regulate::ControlError;
+    ///
+    /// let mut filter = LowPass::new(100.0)?;
+    /// let smoothed = filter.update(1.0, 0.001)?;
+    /// assert!(smoothed > 0.0 && smoothed < 0.1);
+    /// assert_eq!(filter.update(f64::NAN, 0.001), Err(ControlError::NonFinite));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn update(&mut self, input: T, time_step: T) -> Result<T, ControlError> {
+        let parameters = *self;
+        self.memory
+            .update(input, time_step, |step| parameters.compute_coefficients(step))
+    }
+
+    /// Starts the filter as if its input had been constant for a long time.
+    ///
+    /// Call it with the first measurement, so the filter does not have to rise from zero to it.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - The constant input the filter has settled at.
+    ///
+    /// # Returns
+    ///
+    /// Nothing, or an error for a value that is not finite.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if `value` is NaN or $\pm\infty$. The state is unchanged on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::LowPass;
+    /// use regulate::ControlError;
+    ///
+    /// let mut filter = LowPass::new(10.0_f64)?;
+    /// filter.reset_to(20.0)?; // the first reading
+    /// assert!((filter.update(20.0, 0.01)? - 20.0).abs() < 1e-12);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn reset_to(&mut self, value: T) -> Result<(), ControlError> {
+        if !value.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        self.memory.settle_at(value, value);
+        Ok(())
+    }
+
+    /// Clears the filter memory to zero. Parameters are kept.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::LowPass;
+    /// use regulate::ControlError;
+    ///
+    /// let mut filter = LowPass::new(10.0)?;
+    /// let first = filter.update(1.0, 0.01)?;
+    /// filter.reset();
+    /// assert_eq!(filter.update(1.0, 0.01)?, first);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn reset(&mut self) {
+        self.memory.settle_at(T::ZERO, T::ZERO);
+    }
+
+    /// Computes the prewarped Tustin coefficients for one time step.
+    fn compute_coefficients(&self, time_step: T) -> Result<FirstOrder<T>, ControlError> {
+        let ratio = tustin_constant(self.cutoff_frequency, time_step)? / self.cutoff_frequency;
+        let a0 = T::ONE + ratio;
+        Ok(FirstOrder {
+            b0: T::ONE / a0,
+            b1: T::ONE / a0,
+            a1: (T::ONE - ratio) / a0,
+        })
+    }
+}
+
+/// A second-order low-pass filter $H(s) = \frac{\omega_n^2}{s^2 + 2 \zeta \omega_n s + \omega_n^2}$.
+///
+/// Above $\omega_n$ it attenuates twice as steeply as [`LowPass`], at the price of more lag. A
+/// damping of $\zeta = 1 / \sqrt{2}$ (Butterworth) is the flattest below $\omega_n$; less damping
+/// amplifies signals near it. The Tustin transform is prewarped at $\omega_n$.
+///
+/// # Examples
+///
+/// ```
+/// use regulate::compensator::SecondOrderLowPass;
+/// use regulate::ControlError;
+///
+/// let mut filter = SecondOrderLowPass::new(100.0_f64, 0.707)?;
+/// let mut output = 0.0;
+/// for _ in 0..1_000 {
+///     output = filter.update(3.0, 0.001)?;
+/// }
+/// assert!((output - 3.0).abs() < 1e-9); // a constant passes unchanged
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SecondOrderLowPass<T: Real> {
+    natural_frequency: T,
+    damping: T,
+    memory: SecondOrderMemory<T>,
+}
+
+impl<T: Real> SecondOrderLowPass<T> {
+    /// Creates a second-order low-pass filter with zero state.
+    ///
+    /// # Arguments
+    ///
+    /// * `natural_frequency` - The natural frequency $\omega_n$, in rad/s; positive.
+    /// * `damping` - The damping ratio $\zeta$; positive.
+    ///
+    /// # Returns
+    ///
+    /// The filter.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if a parameter is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if one is not positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::SecondOrderLowPass;
+    /// use regulate::ControlError;
+    ///
+    /// assert!(SecondOrderLowPass::new(100.0_f32, 0.7).is_ok());
+    /// assert_eq!(SecondOrderLowPass::new(100.0, 0.0), Err(ControlError::InvalidParameter));
+    /// ```
+    pub fn new(natural_frequency: T, damping: T) -> Result<Self, ControlError> {
+        Ok(Self {
+            natural_frequency: positive(natural_frequency)?,
+            damping: positive(damping)?,
+            memory: SecondOrderMemory::new(),
+        })
+    }
+
+    /// Returns the natural frequency $\omega_n$, in rad/s.
+    ///
+    /// # Returns
+    ///
+    /// $\omega_n$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::SecondOrderLowPass;
+    /// use regulate::ControlError;
+    ///
+    /// assert_eq!(SecondOrderLowPass::new(100.0, 0.7)?.natural_frequency(), 100.0);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn natural_frequency(&self) -> T {
+        self.natural_frequency
+    }
+
+    /// Returns the damping ratio $\zeta$.
+    ///
+    /// # Returns
+    ///
+    /// $\zeta$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::SecondOrderLowPass;
+    /// use regulate::ControlError;
+    ///
+    /// assert_eq!(SecondOrderLowPass::new(100.0, 0.7)?.damping(), 0.7);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn damping(&self) -> T {
+        self.damping
+    }
+
+    /// Filters one sample.
+    ///
+    /// # Arguments
+    ///
+    /// * `input` - The input $x_k$.
+    /// * `time_step` - The time $\Delta t_k$ since the previous update, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// The filtered sample $y_k$.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$ or the output would be, and
+    /// [`ControlError::InvalidParameter`] if `time_step` is not positive or reaches the Nyquist
+    /// limit $\omega_n \Delta t \ge \pi$. The state is unchanged on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::SecondOrderLowPass;
+    /// use regulate::ControlError;
+    ///
+    /// let mut filter = SecondOrderLowPass::new(100.0, 0.7)?;
+    /// assert!(filter.update(1.0, 0.001)? < 0.01);
+    /// assert_eq!(filter.update(1.0, -0.001), Err(ControlError::InvalidParameter));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn update(&mut self, input: T, time_step: T) -> Result<T, ControlError> {
+        let parameters = *self;
+        self.memory
+            .update(input, time_step, |step| parameters.compute_coefficients(step))
+    }
+
+    /// Starts the filter as if its input had been constant for a long time.
+    ///
+    /// Call it with the first measurement, so the filter does not have to rise from zero to it.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - The constant input the filter has settled at.
+    ///
+    /// # Returns
+    ///
+    /// Nothing, or an error for a value that is not finite.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if `value` is NaN or $\pm\infty$. The state is unchanged on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::SecondOrderLowPass;
+    /// use regulate::ControlError;
+    ///
+    /// let mut filter = SecondOrderLowPass::new(100.0_f64, 0.7)?;
+    /// filter.reset_to(20.0)?; // the first reading
+    /// assert!((filter.update(20.0, 0.001)? - 20.0).abs() < 1e-9);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn reset_to(&mut self, value: T) -> Result<(), ControlError> {
+        if !value.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        self.memory.settle_at(value);
+        Ok(())
+    }
+
+    /// Clears the filter memory to zero. Parameters are kept.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::SecondOrderLowPass;
+    /// use regulate::ControlError;
+    ///
+    /// let mut filter = SecondOrderLowPass::new(100.0, 0.7)?;
+    /// let first = filter.update(1.0, 0.001)?;
+    /// filter.reset();
+    /// assert_eq!(filter.update(1.0, 0.001)?, first);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn reset(&mut self) {
+        self.memory.settle_at(T::ZERO);
+    }
+
+    /// Computes the prewarped Tustin coefficients for one time step (see [`Notch`]'s).
+    fn compute_coefficients(&self, time_step: T) -> Result<SecondOrder<T>, ControlError> {
+        let frequency = self.natural_frequency;
+        let c = tustin_constant(frequency, time_step)?;
+        let two = T::ONE + T::ONE;
+        let c_squared = c * c;
+        let frequency_squared = frequency * frequency;
+        let damping_term = two * self.damping * frequency * c;
+        let a0 = c_squared + damping_term + frequency_squared;
+        Ok(SecondOrder {
+            b0: frequency_squared / a0,
+            b1: two * frequency_squared / a0,
+            b2: frequency_squared / a0,
+            a1: two * (frequency_squared - c_squared) / a0,
+            a2: (c_squared - damping_term + frequency_squared) / a0,
+        })
+    }
+}
+
+/// A filtered derivative $H(s) = \frac{s}{s / \omega_c + 1}$, the rate of change of a noisy signal.
+///
+/// A difference of successive samples turns noise of size $\sigma$ into noise of about
+/// $\sqrt{2} \sigma / \Delta t$, worse the faster the loop runs. This filter differentiates up to
+/// the cutoff $\omega_c$ and holds its gain there at $\omega_c$, at the price of a lag of about
+/// $1 / \omega_c$ seconds. The filter's lag is prewarped at $\omega_c$, with $r = c / \omega_c$:
+///
+/// ```math
+/// y_k = \frac{\frac{2}{\Delta t} (x_k - x_{k-1}) - (1 - r) y_{k-1}}{1 + r}
+/// ```
+///
+/// The difference is not prewarped, so the rate of a ramp comes out exact at any time step.
+///
+/// Use it for the rate that [`SlidingMode`](crate::nonlinear::SlidingMode) needs, or a velocity from
+/// a position sensor. [`Pid`](crate::pid::Pid) has its own.
+///
+/// # Examples
+///
+/// The slope of a ramp:
+///
+/// ```
+/// use regulate::compensator::FilteredDerivative;
+/// use regulate::ControlError;
+///
+/// let mut derivative = FilteredDerivative::new(50.0_f64)?;
+/// let mut rate = 0.0;
+/// for step in 0..1_000 {
+///     rate = derivative.update(3.0 * f64::from(step) * 0.001, 0.001)?;
+/// }
+/// assert!((rate - 3.0).abs() < 1e-9);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FilteredDerivative<T: Real> {
+    cutoff_frequency: T,
+    memory: FirstOrderMemory<T>,
+}
+
+impl<T: Real> FilteredDerivative<T> {
+    /// Creates a filtered derivative with zero state.
+    ///
+    /// Unless the signal starts at zero, call [`reset_to`](Self::reset_to) with its first sample.
+    ///
+    /// # Arguments
+    ///
+    /// * `cutoff_frequency` - The cutoff $\omega_c$, in rad/s; positive.
+    ///
+    /// # Returns
+    ///
+    /// The filter.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if the cutoff is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if it is not positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::FilteredDerivative;
+    /// use regulate::ControlError;
+    ///
+    /// assert!(FilteredDerivative::new(50.0_f32).is_ok());
+    /// assert_eq!(FilteredDerivative::new(-1.0), Err(ControlError::InvalidParameter));
+    /// ```
+    pub fn new(cutoff_frequency: T) -> Result<Self, ControlError> {
+        Ok(Self {
+            cutoff_frequency: positive(cutoff_frequency)?,
+            memory: FirstOrderMemory::new(),
+        })
+    }
+
+    /// Returns the cutoff frequency $\omega_c$, in rad/s.
+    ///
+    /// # Returns
+    ///
+    /// $\omega_c$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::FilteredDerivative;
+    /// use regulate::ControlError;
+    ///
+    /// assert_eq!(FilteredDerivative::new(50.0)?.cutoff_frequency(), 50.0);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn cutoff_frequency(&self) -> T {
+        self.cutoff_frequency
+    }
+
+    /// Differentiates one sample.
+    ///
+    /// # Arguments
+    ///
+    /// * `input` - The input $x_k$.
+    /// * `time_step` - The time $\Delta t_k$ since the previous update, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// The filtered rate $y_k$, in units of the input per second.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$ or the output would be, and
+    /// [`ControlError::InvalidParameter`] if `time_step` is not positive or reaches the Nyquist
+    /// limit $\omega_c \Delta t \ge \pi$. The state is unchanged on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::FilteredDerivative;
+    /// use regulate::ControlError;
+    ///
+    /// let mut derivative = FilteredDerivative::new(50.0)?;
+    /// assert_eq!(derivative.update(0.0, 0.001)?, 0.0);
+    /// assert!(derivative.update(0.01, 0.001)? > 0.0);
+    /// assert_eq!(derivative.update(0.0, 0.0), Err(ControlError::InvalidParameter));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn update(&mut self, input: T, time_step: T) -> Result<T, ControlError> {
+        let parameters = *self;
+        self.memory
+            .update(input, time_step, |step| parameters.compute_coefficients(step))
+    }
+
+    /// Starts the filter as if its input had been constant for a long time, with a rate of zero.
+    ///
+    /// Call it with the first measurement, so the filter does not take the jump from zero for a rate.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - The constant input the filter has settled at.
+    ///
+    /// # Returns
+    ///
+    /// Nothing, or an error for a value that is not finite.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if `value` is NaN or $\pm\infty$. The state is unchanged on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::FilteredDerivative;
+    /// use regulate::ControlError;
+    ///
+    /// let mut derivative = FilteredDerivative::new(50.0)?;
+    /// derivative.reset_to(20.0)?; // the first reading
+    /// assert_eq!(derivative.update(20.0, 0.001)?, 0.0);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn reset_to(&mut self, value: T) -> Result<(), ControlError> {
+        if !value.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        self.memory.settle_at(value, T::ZERO);
+        Ok(())
+    }
+
+    /// Clears the filter memory to zero. Parameters are kept.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::FilteredDerivative;
+    /// use regulate::ControlError;
+    ///
+    /// let mut derivative = FilteredDerivative::new(50.0)?;
+    /// let first = derivative.update(1.0, 0.001)?;
+    /// derivative.reset();
+    /// assert_eq!(derivative.update(1.0, 0.001)?, first);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn reset(&mut self) {
+        self.memory.settle_at(T::ZERO, T::ZERO);
+    }
+
+    /// Computes the Tustin coefficients for one time step, with only the pole prewarped.
+    fn compute_coefficients(&self, time_step: T) -> Result<FirstOrder<T>, ControlError> {
+        let ratio = tustin_constant(self.cutoff_frequency, time_step)? / self.cutoff_frequency;
+        let a0 = T::ONE + ratio;
+        let difference_gain = (T::ONE + T::ONE) / (time_step * a0);
+        Ok(FirstOrder {
+            b0: difference_gain,
+            b1: -difference_gain,
+            a1: (T::ONE - ratio) / a0,
         })
     }
 }
@@ -586,12 +1235,12 @@ mod tests {
     fn coefficients_follow_the_time_step() {
         let mut lead = LeadLag::new(1.0_f64, 1.0, 10.0).unwrap();
         lead.update(1.0, 0.01).unwrap();
-        let cached = lead.coefficients;
+        let cached = lead.memory.coefficients;
         lead.update(1.0, 0.01).unwrap();
-        assert_eq!(lead.coefficients, cached);
+        assert_eq!(lead.memory.coefficients, cached);
         lead.update(1.0, 0.02).unwrap();
-        assert_ne!(lead.coefficients, cached);
-        assert_eq!(lead.coefficients.map(|(step, _)| step), Some(0.02));
+        assert_ne!(lead.memory.coefficients, cached);
+        assert_eq!(lead.memory.coefficients.map(|(step, _)| step), Some(0.02));
     }
 
     #[test]
@@ -640,5 +1289,122 @@ mod tests {
             (100.0, 0.2, 0.1)
         );
         assert!(notch.update(1.0, 0.001).unwrap().is_finite());
+    }
+
+    /// The steady-state gain and phase of a filter at one frequency, by correlating its output with
+    /// the input's sine and cosine over whole periods: `samples_per_period` must divide 10,000.
+    fn frequency_response(
+        mut filter: impl FnMut(f64, f64) -> Result<f64, ControlError>,
+        frequency: f64,
+        samples_per_period: u32,
+    ) -> (f64, f64) {
+        let time_step = 2.0 * core::f64::consts::PI / (frequency * f64::from(samples_per_period));
+        let (mut in_phase, mut quadrature) = (0.0, 0.0);
+        for sample in 0..30_000_u32 {
+            let angle = frequency * time_step * f64::from(sample);
+            let output = filter(angle.sin(), time_step).unwrap();
+            if sample >= 20_000 {
+                in_phase += 2.0 * output * angle.sin() / 10_000.0;
+                quadrature += 2.0 * output * angle.cos() / 10_000.0;
+            }
+        }
+        (in_phase.hypot(quadrature), quadrature.atan2(in_phase))
+    }
+
+    #[test]
+    fn new_filters_match_the_continuous_response_at_the_prewarp_frequency() {
+        let quarter_turn = core::f64::consts::FRAC_PI_4;
+        // Ten samples per period: coarse, so an unwarped Tustin would visibly miss.
+        let (frequency, damping) = (50.0, 0.6);
+        let samples_per_period = 10;
+        let mut low_pass = LowPass::new(frequency).unwrap();
+        let mut second_order = SecondOrderLowPass::new(frequency, damping).unwrap();
+        let mut derivative = FilteredDerivative::new(frequency).unwrap();
+        let half_power = core::f64::consts::FRAC_1_SQRT_2;
+        // The derivative's difference is not prewarped, which raises its gain by tan(x) / x.
+        let half_angle = core::f64::consts::PI / f64::from(samples_per_period);
+        let difference_gain = half_angle.tan() / half_angle;
+        for ((gain, phase), (expected_gain, expected_phase)) in [
+            (
+                frequency_response(|x, dt| low_pass.update(x, dt), frequency, samples_per_period),
+                (half_power, -quarter_turn),
+            ),
+            (
+                frequency_response(|x, dt| second_order.update(x, dt), frequency, samples_per_period),
+                (0.5 / damping, -2.0 * quarter_turn),
+            ),
+            (
+                frequency_response(|x, dt| derivative.update(x, dt), frequency, samples_per_period),
+                (frequency * half_power * difference_gain, quarter_turn),
+            ),
+        ] {
+            assert!((gain / expected_gain - 1.0).abs() < 1e-9, "{gain} vs {expected_gain}");
+            assert!((phase - expected_phase).abs() < 1e-9, "{phase} vs {expected_phase}");
+        }
+    }
+
+    #[test]
+    fn low_pass_filters_roll_off_at_their_order() {
+        let (cutoff, frequency) = (10.0, 200.0);
+        let mut first = LowPass::new(cutoff).unwrap();
+        let mut second = SecondOrderLowPass::new(cutoff, 0.7).unwrap();
+        let (gain, _) = frequency_response(|x, dt| first.update(x, dt), frequency, 100);
+        assert!((gain * 20.0 - 1.0).abs() < 0.01, "{gain}");
+        let (gain, _) = frequency_response(|x, dt| second.update(x, dt), frequency, 100);
+        assert!((gain * 400.0 - 1.0).abs() < 0.01, "{gain}");
+    }
+
+    #[test]
+    fn filters_reset_to_a_value_stay_there() {
+        let mut low_pass = LowPass::new(30.0_f64).unwrap();
+        let mut second_order = SecondOrderLowPass::new(30.0_f64, 0.7).unwrap();
+        let mut derivative = FilteredDerivative::new(30.0_f64).unwrap();
+        low_pass.reset_to(5.0).unwrap();
+        second_order.reset_to(5.0).unwrap();
+        derivative.reset_to(5.0).unwrap();
+        // A jittery loop rate changes nothing at rest.
+        for time_step in [0.01, 0.013, 0.007, 0.01] {
+            assert!((low_pass.update(5.0, time_step).unwrap() - 5.0).abs() < 1e-12);
+            assert!((second_order.update(5.0, time_step).unwrap() - 5.0).abs() < 1e-12);
+            assert_eq!(derivative.update(5.0, time_step), Ok(0.0));
+        }
+    }
+
+    #[test]
+    fn filtered_derivative_follows_a_ramp_at_a_varying_rate() {
+        let mut derivative = FilteredDerivative::new(40.0_f64).unwrap();
+        let (mut time, mut rate) = (0.0, 0.0);
+        for step in 0..2_000 {
+            let time_step = if step % 2 == 0 { 0.001 } else { 0.0015 };
+            time += time_step;
+            rate = derivative.update(1.0 - 2.0 * time, time_step).unwrap();
+        }
+        assert!((rate + 2.0).abs() < 1e-9, "{rate}");
+    }
+
+    #[test]
+    fn new_filters_leave_their_state_unchanged_on_error() {
+        let mut low_pass = LowPass::new(100.0_f64).unwrap();
+        let mut second_order = SecondOrderLowPass::new(100.0_f64, 0.7).unwrap();
+        let mut derivative = FilteredDerivative::new(100.0_f64).unwrap();
+        low_pass.update(0.5, 0.001).unwrap();
+        second_order.update(0.5, 0.001).unwrap();
+        derivative.update(0.5, 0.001).unwrap();
+        let before = (low_pass, second_order, derivative);
+        for (input, time_step, error) in [
+            (f64::NAN, 0.001, ControlError::NonFinite),
+            (1.0, f64::NAN, ControlError::NonFinite),
+            (1.0, 0.0, ControlError::InvalidParameter),
+            (1.0, 0.04, ControlError::InvalidParameter), // beyond Nyquist
+        ] {
+            assert_eq!(low_pass.update(input, time_step), Err(error));
+            assert_eq!(second_order.update(input, time_step), Err(error));
+            assert_eq!(derivative.update(input, time_step), Err(error));
+        }
+        assert_eq!(derivative.update(f64::MAX, 0.001), Err(ControlError::NonFinite));
+        assert_eq!(low_pass.reset_to(f64::NAN), Err(ControlError::NonFinite));
+        assert_eq!(second_order.reset_to(f64::INFINITY), Err(ControlError::NonFinite));
+        assert_eq!(derivative.reset_to(f64::NAN), Err(ControlError::NonFinite));
+        assert_eq!((low_pass, second_order, derivative), before);
     }
 }

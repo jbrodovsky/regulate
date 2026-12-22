@@ -99,7 +99,7 @@ modelled dynamics:
 ```
 
 [INDI](../controllers/indi.md) measures the acceleration instead, and passes it through the same filter as
-the surface positions, so that both are equally late:
+the modelled moments, so that both are equally late:
 
 ```rust
 --8<-- "regulate-examples/examples/aircraft_indi.rs:indi"

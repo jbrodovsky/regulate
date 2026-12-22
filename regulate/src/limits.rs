@@ -11,6 +11,8 @@
 //! command, as a [`Saturation`]. The outer loop of a [`Cascade`](crate::loops::Cascade) uses it
 //! to stop integrating toward a setpoint the inner loop cannot follow.
 //!
+//! [`RateLimiter`] ramps a signal, usually a setpoint on its way into a loop.
+//!
 //! # Examples
 //!
 //! ```
@@ -343,6 +345,193 @@ pub trait Saturating {
     fn saturation(&self) -> Saturation;
 }
 
+/// A limit on how fast a signal may change, $\lvert r_k - r_{k-1} \rvert \le R \Delta t_k$.
+///
+/// Put it on a setpoint to turn a step into a ramp the plant can follow, so the loop does not meet
+/// its output limits:
+///
+/// ```math
+/// r_k = r_{k-1} + \operatorname{clamp}\left(x_k - r_{k-1}, \; -R \Delta t_k, \; R \Delta t_k\right)
+/// ```
+///
+/// To limit the rate of a PID controller's output, use
+/// [`PidBuilder::rate_limit`](crate::pid::PidBuilder::rate_limit) instead: its anti-windup needs to
+/// know about the limit.
+///
+/// # Examples
+///
+/// ```
+/// use regulate::limits::RateLimiter;
+/// use regulate::ControlError;
+///
+/// let mut ramp = RateLimiter::new(2.0)?; // units per second
+/// ramp.reset_to(10.0)?; // start from where the plant is
+/// assert_eq!(ramp.update(11.5, 0.5)?, 11.0);
+/// assert_eq!(ramp.update(11.5, 0.5)?, 11.5);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RateLimiter<T: Real> {
+    rate_limit: T,
+    output: T,
+}
+
+impl<T: Real> RateLimiter<T> {
+    /// Creates a rate limiter that starts from zero.
+    ///
+    /// Call [`reset_to`](Self::reset_to) to start from the plant's present output.
+    ///
+    /// # Arguments
+    ///
+    /// * `rate_limit` - The largest rate of change $R$, in units per second; positive.
+    ///
+    /// # Returns
+    ///
+    /// The rate limiter.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if the limit is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if it is not positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::limits::RateLimiter;
+    /// use regulate::ControlError;
+    ///
+    /// assert!(RateLimiter::new(0.5_f32).is_ok());
+    /// assert_eq!(RateLimiter::new(0.0), Err(ControlError::InvalidParameter));
+    /// ```
+    pub fn new(rate_limit: T) -> Result<Self, ControlError> {
+        if !rate_limit.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        if rate_limit <= T::ZERO {
+            return Err(ControlError::InvalidParameter);
+        }
+        Ok(Self {
+            rate_limit,
+            output: T::ZERO,
+        })
+    }
+
+    /// Returns the largest rate of change $R$, in units per second.
+    ///
+    /// # Returns
+    ///
+    /// $R$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::limits::RateLimiter;
+    /// # use regulate::ControlError;
+    ///
+    /// assert_eq!(RateLimiter::new(0.5)?.rate_limit(), 0.5);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn rate_limit(&self) -> T {
+        self.rate_limit
+    }
+
+    /// Moves the output toward the input, no faster than the limit.
+    ///
+    /// # Arguments
+    ///
+    /// * `input` - The input $x_k$.
+    /// * `time_step` - The time $\Delta t_k$ since the previous update, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// The output $r_k$, equal to the input once it has caught up.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if `time_step` is not positive. The state is unchanged on
+    /// error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::limits::RateLimiter;
+    /// use regulate::ControlError;
+    ///
+    /// let mut ramp = RateLimiter::new(1.0)?;
+    /// assert_eq!(ramp.update(-5.0, 0.25)?, -0.25);
+    /// assert_eq!(ramp.update(f64::NAN, 0.25), Err(ControlError::NonFinite));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn update(&mut self, input: T, time_step: T) -> Result<T, ControlError> {
+        if !(input.is_finite() && time_step.is_finite()) {
+            return Err(ControlError::NonFinite);
+        }
+        if time_step <= T::ZERO {
+            return Err(ControlError::InvalidParameter);
+        }
+        let largest_step = self.rate_limit * time_step;
+        // Clamping the output, not the step, reaches the input exactly and cannot overshoot it.
+        self.output = if input > self.output {
+            input.min(self.output + largest_step)
+        } else {
+            input.max(self.output - largest_step)
+        };
+        Ok(self.output)
+    }
+
+    /// Starts from a value, such as the plant's present output.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - The output $r_{k-1}$ that the next update moves from.
+    ///
+    /// # Returns
+    ///
+    /// Nothing, or an error for a value that is not finite.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if `value` is NaN or $\pm\infty$. The state is unchanged on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::limits::RateLimiter;
+    /// use regulate::ControlError;
+    ///
+    /// let mut ramp = RateLimiter::new(1.0)?;
+    /// ramp.reset_to(20.0)?;
+    /// assert_eq!(ramp.update(30.0, 0.5)?, 20.5);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn reset_to(&mut self, value: T) -> Result<(), ControlError> {
+        if !value.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        self.output = value;
+        Ok(())
+    }
+
+    /// Starts from zero. The limit is kept.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::limits::RateLimiter;
+    /// use regulate::ControlError;
+    ///
+    /// let mut ramp = RateLimiter::new(1.0)?;
+    /// ramp.update(5.0, 1.0)?;
+    /// ramp.reset();
+    /// assert_eq!(ramp.update(5.0, 1.0)?, 1.0);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn reset(&mut self) {
+        self.output = T::ZERO;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,5 +566,48 @@ mod tests {
             Saturation::Unsaturated.or(Saturation::Unsaturated),
             Saturation::Unsaturated
         );
+    }
+
+    #[test]
+    fn rate_limiter_checks_its_inputs_and_keeps_its_state() {
+        assert_eq!(RateLimiter::new(f64::NAN), Err(ControlError::NonFinite));
+        assert_eq!(RateLimiter::new(-1.0), Err(ControlError::InvalidParameter));
+        let mut ramp = RateLimiter::new(2.0).unwrap();
+        ramp.update(1.0, 0.1).unwrap();
+        let before = ramp;
+        assert_eq!(ramp.update(f64::INFINITY, 0.1), Err(ControlError::NonFinite));
+        assert_eq!(ramp.update(1.0, f64::NAN), Err(ControlError::NonFinite));
+        assert_eq!(ramp.update(1.0, 0.0), Err(ControlError::InvalidParameter));
+        assert_eq!(ramp.reset_to(f64::NAN), Err(ControlError::NonFinite));
+        assert_eq!(ramp, before);
+    }
+
+    #[test]
+    fn rate_limiter_survives_extreme_inputs() {
+        let mut ramp = RateLimiter::new(f64::MAX).unwrap();
+        ramp.reset_to(-f64::MAX).unwrap();
+        // The step and the distance both overflow, and the output still lands on the input.
+        assert_eq!(ramp.update(f64::MAX, 10.0), Ok(f64::MAX));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn rate_limiter_never_exceeds_its_rate_and_arrives(
+            rate_limit in 0.01..100.0,
+            start in -100.0..100.0,
+            steps in proptest::collection::vec((-100.0..100.0, 1e-4..0.1), 1..100),
+        ) {
+            let mut ramp = RateLimiter::new(rate_limit).unwrap();
+            ramp.reset_to(start).unwrap();
+            let mut previous: f64 = start;
+            for (input, time_step) in steps {
+                let output = ramp.update(input, time_step).unwrap();
+                let largest_step = rate_limit * time_step;
+                proptest::prop_assert!((output - previous).abs() <= largest_step + 1e-12);
+                // It moves by the full step, or it has arrived.
+                proptest::prop_assert!((output - input).abs() < 1e-12 || ((output - previous).abs() - largest_step).abs() < 1e-12);
+                previous = output;
+            }
+        }
     }
 }

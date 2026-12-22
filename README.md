@@ -21,7 +21,7 @@ Feedback control in Rust, written the way the math is written.
 
 > **Status:** 0.6, tiers 1 to 3. Tier 1: the `Controller` trait, a PID controller (anti-windup,
 > derivative filter, output and rate limits, bumpless transfer), cascaded loops with saturation
-> feedback, feedforward, gain scheduling, and lead-lag and notch compensators. Tier 2: discrete
+> feedback, feedforward, gain scheduling, filters, and lead-lag and notch compensators. Tier 2: discrete
 > state-space models, the discrete Riccati equation, LQR and LQI state feedback, and pole
 > placement. Tier 3: geometric attitude, pose and translational control on SO(3) and SE(3), with
 > pointing references for thrust vectoring, sliding mode control, INDI and control allocation. Canonical plants and step-response metrics check a loop.
@@ -160,6 +160,7 @@ Controllers arrive in three tiers. Tier 1 is what most embedded loops need; tier
 | Discrete LQR / LQI    | Gains from the discrete algebraic Riccati equation; LQI adds integral action on the tracking error |
 | LQG                   | LQR or LQI fed any estimator's state estimate (composition, no extra type)           |
 | Pole placement        | Direct assignment of closed-loop eigenvalues                                         |
+| Filters               | Low-pass, filtered derivative and setpoint rate limiter                              |
 | Lead-lag and notch    | Classical compensators discretized with Tustin (and prewarping)                      |
 
 ### Tier 3: advanced control

@@ -203,6 +203,15 @@ the two crates are meant to feel like one stack.
       the singularity from elimination, so it is detected by how much $X^{-1} X$ cancels, a measure
       that does not depend on units.
 
+25. **Filters** (#77, James 2026-12-21): `compensator` also has `LowPass`, `SecondOrderLowPass` and
+    `FilteredDerivative`, built like `LeadLag` and `Notch` on one private first-order and one
+    second-order memory. `RateLimiter` is in `limits`, because it needs no `tan` and so no `libm`.
+    - The new blocks have `reset_to`, since each misbehaves at start-up when it begins from zero. It returns
+      `NonFinite` rather than store a value that would poison every later output.
+    - `FilteredDerivative` prewarps only its pole. Prewarping the difference too would match the
+      gain at the cutoff exactly but scale the slope of a ramp, which is what a derivative is for.
+    - One channel each. Several channels are an array of filters, since filters are `Copy`.
+
 ## Open
 
 - **MPC solver trait** (after v1). The minimum interface that both an embedded QP solver and a

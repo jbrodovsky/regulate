@@ -16,7 +16,7 @@
 //!
 //! - Tier 1: [`pid`], [`loops`] (cascade, feedforward, gain scheduling)
 //! - Tier 2: `linear`* (state-space models with zero-order-hold discretization, DARE, LQR, LQI
-//!   and pole placement), `compensator`* (lead-lag, notch)
+//!   and pole placement), `compensator`* (filters, lead-lag, notch)
 //! - Tier 3: `geometric`* (attitude control on SO(3), pose and translational control on SE(3),
 //!   pointing references), [`nonlinear`] (sliding mode; INDI*), `allocation`* (pseudo-inverse,
 //!   redistribution, weighted least squares), and [`mpc`] after v1
