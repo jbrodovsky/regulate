@@ -12,8 +12,9 @@
 # LLVM source-based coverage: more accurate than ptrace, and works on stable.
 engine = "Llvm"
 packages = ["regulate"]
-# Tarpaulin maps coverage onto every workspace source it sees; count only the core.
-exclude-files = ["regulate-examples/*", "xtask/*"]
+# Tarpaulin maps coverage onto every source it sees, including generated and packaged ones left in
+# target/ by other builds; count only the core.
+exclude-files = ["regulate-examples/*", "xtask/*", "target/*"]
 # Html for reading locally and as a CI artifact, Lcov for editors and services, Stdout for the log.
 out = ["Html", "Lcov", "Stdout"]
 output-dir = "target/coverage"

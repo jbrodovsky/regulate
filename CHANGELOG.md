@@ -10,6 +10,12 @@ minor version bump (0.x) may contain breaking changes.
 
 ### Fixed
 
+- `allocation::weighted_least_squares` converges on ordinary problems with saturated actuators
+  (#81). Rounding moved an actuator held at a limit just off it, so the active-set loop kept
+  finding the same limit and gave up with `NotConverged`: on 31% of random problems with four
+  actuators and 64% with six. Held actuators now stay exactly on their limits. It is also accurate
+  at high priority, where with four actuators it could return a wrong command: the working set is
+  solved by a Cholesky factorization instead of an explicit inverse.
 - `linear::Lqi` no longer latches at an output limit (#73). Its integrator held whenever any
   input saturated, whichever way the error pointed, so once the integrator alone kept the command
   past a limit it could never unwind: one unreachable setpoint sample left the command at the
