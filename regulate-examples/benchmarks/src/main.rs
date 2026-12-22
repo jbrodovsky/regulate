@@ -85,7 +85,8 @@ fn repeat(mut update: impl FnMut() -> Result<(), ControlError>) -> Result<(), Co
     Ok(())
 }
 
-/// Measures every case.
+/// Measures every case. Controllers and inputs go through [`black_box`], so the compiler cannot fold
+/// their values into the code.
 fn run(meter: &mut impl Meter) -> Result<(), Failure> {
     pid(meter)?;
     filters(meter)?;
@@ -98,11 +99,13 @@ fn run(meter: &mut impl Meter) -> Result<(), Failure> {
 /// PID with derivative filter, rate limit and back-calculation anti-windup.
 fn pid(meter: &mut impl Meter) -> Result<(), Failure> {
     let gains = Gains::parallel(2.0_f32, 0.5, 0.1)?;
-    let mut controller = Pid::builder(gains, OutputLimits::symmetric(10.0)?)
-        .derivative_filter(0.01)
-        .rate_limit(100.0)
-        .anti_windup(AntiWindup::BackCalculation { tracking_time: 0.1 })
-        .build()?;
+    let mut controller = black_box(
+        Pid::builder(gains, OutputLimits::symmetric(10.0)?)
+            .derivative_filter(0.01)
+            .rate_limit(100.0)
+            .anti_windup(AntiWindup::BackCalculation { tracking_time: 0.1 })
+            .build()?,
+    );
     meter.measure(
         "pid_update",
         "PID with derivative filter, rate limit and back-calculation",
@@ -115,7 +118,7 @@ fn pid(meter: &mut impl Meter) -> Result<(), Failure> {
 
 /// Filters at a fixed step (coefficients cached).
 fn filters(meter: &mut impl Meter) -> Result<(), Failure> {
-    let mut lead_lag = LeadLag::new(2.0_f32, 5.0, 50.0)?;
+    let mut lead_lag = black_box(LeadLag::new(2.0_f32, 5.0, 50.0)?);
     meter.measure(
         "lead_lag_update",
         "Lead-lag at a fixed step (cached coefficients)",
@@ -124,12 +127,12 @@ fn filters(meter: &mut impl Meter) -> Result<(), Failure> {
             Ok(())
         },
     )?;
-    let mut low_pass = LowPass::new(50.0_f32)?;
+    let mut low_pass = black_box(LowPass::new(50.0_f32)?);
     meter.measure("low_pass_update", "First-order low-pass (cached coefficients)", || {
         black_box(low_pass.update(black_box(0.3), black_box(0.001))?);
         Ok(())
     })?;
-    let mut second_order = SecondOrderLowPass::new(50.0_f32, 0.7)?;
+    let mut second_order = black_box(SecondOrderLowPass::new(50.0_f32, 0.7)?);
     meter.measure(
         "second_order_low_pass_update",
         "Second-order low-pass (cached coefficients)",
@@ -138,7 +141,7 @@ fn filters(meter: &mut impl Meter) -> Result<(), Failure> {
             Ok(())
         },
     )?;
-    let mut derivative = FilteredDerivative::new(50.0_f32)?;
+    let mut derivative = black_box(FilteredDerivative::new(50.0_f32)?);
     meter.measure(
         "filtered_derivative_update",
         "Filtered derivative (cached coefficients)",
@@ -147,7 +150,7 @@ fn filters(meter: &mut impl Meter) -> Result<(), Failure> {
             Ok(())
         },
     )?;
-    let mut ramp = RateLimiter::new(0.1_f32)?;
+    let mut ramp = black_box(RateLimiter::new(0.1_f32)?);
     meter.measure("rate_limiter_update", "Rate limiter, while ramping", || {
         black_box(ramp.update(black_box(1.0), black_box(0.001))?);
         Ok(())
@@ -161,7 +164,7 @@ fn state_feedback(meter: &mut impl Meter) -> Result<(), Failure> {
     );
     let b = Matrix4x2::new(0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.0, 0.01);
     let gain = lqr_gain(&a, &b, &Matrix4::identity(), &Matrix2::identity())?;
-    let mut controller = StateFeedback::new(gain, [OutputLimits::symmetric(1.0)?; 2])?;
+    let mut controller = black_box(StateFeedback::new(gain, [OutputLimits::symmetric(1.0)?; 2])?);
     let reference = Vector4::zeros();
     let state = Vector4::new(0.1, 0.0, -0.1, 0.0);
     meter.measure(
@@ -175,7 +178,7 @@ fn state_feedback(meter: &mut impl Meter) -> Result<(), Failure> {
 
     let positions = Matrix2x4::new(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
     let plant = DiscreteStateSpace::new(a, b, positions, Matrix2::zeros(), 0.01)?;
-    let gains = plant.reference_gains()?;
+    let gains = black_box(plant.reference_gains()?);
     let setpoint = Vector2::new(0.2, -0.2);
     meter.measure(
         "reference_feedforward_4x2_update",
@@ -200,7 +203,7 @@ fn nonlinear(meter: &mut impl Meter) -> Result<(), Failure> {
         switching_gain: 1.0,
         boundary_layer: 0.1,
     };
-    let mut sliding_mode = SlidingMode::new(config, OutputLimits::symmetric(10.0)?)?;
+    let mut sliding_mode = black_box(SlidingMode::new(config, OutputLimits::symmetric(10.0)?)?);
     let target = PhaseState { value: 0.0, rate: 0.0 };
     let state = PhaseState {
         value: 0.02,
@@ -216,7 +219,7 @@ fn nonlinear(meter: &mut impl Meter) -> Result<(), Failure> {
     )?;
 
     let effectiveness = Matrix3::new(2.0_f32, 0.1, 0.0, 0.0, 1.5, 0.2, 0.1, 0.0, 1.0);
-    let mut indi = Indi::new(effectiveness, [OutputLimits::symmetric(1.0)?; 3])?;
+    let mut indi = black_box(Indi::new(effectiveness, [OutputLimits::symmetric(1.0)?; 3])?);
     let desired = Vector3::new(0.3, -0.1, 0.2);
     let measured = IndiMeasurement {
         acceleration: Vector3::new(0.1, 0.0, -0.1),
@@ -235,7 +238,11 @@ fn geometric(meter: &mut impl Meter) -> Result<(), Failure> {
         attitude: 0.5,
         rate: 0.2,
     };
-    let mut attitude = AttitudeController::new(gains, inertia, [OutputLimits::symmetric(1.0)?; 3])?;
+    let mut attitude = black_box(AttitudeController::new(
+        gains,
+        inertia,
+        [OutputLimits::symmetric(1.0)?; 3],
+    )?);
     let reference = AttitudeReference {
         attitude: UnitQuaternion::from_euler_angles(0.1, -0.2, 0.3),
         angular_velocity: Vector3::new(0.0, 0.5, 0.0),
@@ -259,13 +266,13 @@ fn geometric(meter: &mut impl Meter) -> Result<(), Failure> {
         velocity: 4.0,
     };
     let gravity = Vector3::new(0.0, 0.0, -9.81);
-    let mut pose = PoseController::new(
+    let mut pose = black_box(PoseController::new(
         position_gains,
         2.0,
         gravity,
         [OutputLimits::symmetric(40.0)?; 3],
         attitude,
-    )?;
+    )?);
     let pose_reference = PoseReference {
         position: Vector3::new(1.0, 0.0, 10.0),
         velocity: Vector3::new(0.5, 0.0, 0.0),
@@ -290,14 +297,14 @@ fn geometric(meter: &mut impl Meter) -> Result<(), Failure> {
 /// Control allocation, 2 virtual axes and 6 actuators, with saturation active.
 fn allocation(meter: &mut impl Meter) -> Result<(), Failure> {
     let effectiveness = Matrix2x6::new(1.0_f32, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 0.5, -0.5, 0.0, 0.0);
-    let limits = [OutputLimits::symmetric(0.3)?; 6];
+    let limits = black_box([OutputLimits::symmetric(0.3)?; 6]);
     let desired = Vector2::new(1.5, 0.4);
-    let config = WlsConfig {
+    let config = black_box(WlsConfig {
         virtual_weights: Vector2::new(1.0, 1.0),
         actuator_weights: Vector6::repeat(1.0),
         preferred: Vector6::zeros(),
         priority: 1.0e4,
-    };
+    });
     meter.measure(
         "redistributed_pinv_2x6",
         "Redistributed pseudo-inverse, 2 axes, 6 actuators, saturating",

@@ -25,11 +25,13 @@ use regulate::{ControlError, Controller, OutputLimits};
 /// PID with derivative filter, rate limit and back-calculation anti-windup.
 fn pid(criterion: &mut Criterion) -> Result<(), ControlError> {
     let gains = Gains::parallel(2.0, 0.5, 0.1)?;
-    let mut controller = Pid::builder(gains, OutputLimits::symmetric(10.0)?)
-        .derivative_filter(0.01)
-        .rate_limit(100.0)
-        .anti_windup(AntiWindup::BackCalculation { tracking_time: 0.1 })
-        .build()?;
+    let mut controller = black_box(
+        Pid::builder(gains, OutputLimits::symmetric(10.0)?)
+            .derivative_filter(0.01)
+            .rate_limit(100.0)
+            .anti_windup(AntiWindup::BackCalculation { tracking_time: 0.1 })
+            .build()?,
+    );
     criterion.bench_function("pid_update_f64", |bencher| {
         bencher.iter(|| controller.update(black_box(&1.0), black_box(&0.9), black_box(0.001)));
     });
@@ -38,23 +40,23 @@ fn pid(criterion: &mut Criterion) -> Result<(), ControlError> {
 
 /// Filters at a fixed step (coefficients cached).
 fn filters(criterion: &mut Criterion) -> Result<(), ControlError> {
-    let mut compensator = LeadLag::new(2.0, 5.0, 50.0)?;
+    let mut compensator = black_box(LeadLag::new(2.0, 5.0, 50.0)?);
     criterion.bench_function("lead_lag_update_f64", |bencher| {
         bencher.iter(|| compensator.update(black_box(0.3), black_box(0.001)));
     });
-    let mut low_pass = LowPass::new(50.0)?;
+    let mut low_pass = black_box(LowPass::new(50.0)?);
     criterion.bench_function("low_pass_update_f64", |bencher| {
         bencher.iter(|| low_pass.update(black_box(0.3), black_box(0.001)));
     });
-    let mut second_order = SecondOrderLowPass::new(50.0, 0.7)?;
+    let mut second_order = black_box(SecondOrderLowPass::new(50.0, 0.7)?);
     criterion.bench_function("second_order_low_pass_update_f64", |bencher| {
         bencher.iter(|| second_order.update(black_box(0.3), black_box(0.001)));
     });
-    let mut derivative = FilteredDerivative::new(50.0)?;
+    let mut derivative = black_box(FilteredDerivative::new(50.0)?);
     criterion.bench_function("filtered_derivative_update_f64", |bencher| {
         bencher.iter(|| derivative.update(black_box(0.3), black_box(0.001)));
     });
-    let mut ramp = RateLimiter::new(1e-6)?; // slow enough to keep ramping
+    let mut ramp = black_box(RateLimiter::new(1e-6)?); // slow enough to keep ramping
     criterion.bench_function("rate_limiter_update_f64", |bencher| {
         bencher.iter(|| ramp.update(black_box(1.0), black_box(0.001)));
     });
@@ -68,14 +70,14 @@ fn state_feedback(criterion: &mut Criterion) -> Result<(), ControlError> {
     );
     let b = Matrix4x2::new(0.0, 0.0, 0.01, 0.0, 0.0, 0.0, 0.0, 0.01);
     let gain = lqr_gain(&a, &b, &Matrix4::identity(), &Matrix2::identity())?;
-    let mut controller = StateFeedback::new(gain, [OutputLimits::symmetric(1.0)?; 2])?;
+    let mut controller = black_box(StateFeedback::new(gain, [OutputLimits::symmetric(1.0)?; 2])?);
     let reference = Vector4::zeros();
     let state = Vector4::new(0.1, 0.0, -0.1, 0.0);
     criterion.bench_function("state_feedback_4x2_update_f64", |bencher| {
         bencher.iter(|| controller.update(black_box(&reference), black_box(&state), black_box(0.01)));
     });
     let positions = Matrix2x4::new(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
-    let gains = DiscreteStateSpace::new(a, b, positions, Matrix2::zeros(), 0.01)?.reference_gains()?;
+    let gains = black_box(DiscreteStateSpace::new(a, b, positions, Matrix2::zeros(), 0.01)?.reference_gains()?);
     let setpoint = Vector2::new(0.2, -0.2);
     criterion.bench_function("reference_feedforward_4x2_update_f64", |bencher| {
         bencher.iter(|| {
@@ -93,7 +95,7 @@ fn sliding_mode(criterion: &mut Criterion) -> Result<(), ControlError> {
         switching_gain: 1.0,
         boundary_layer: 0.1,
     };
-    let mut controller = SlidingMode::new(config, OutputLimits::symmetric(10.0)?)?;
+    let mut controller = black_box(SlidingMode::new(config, OutputLimits::symmetric(10.0)?)?);
     let target = PhaseState { value: 0.0, rate: 0.0 };
     let state = PhaseState {
         value: 0.02,
@@ -108,7 +110,7 @@ fn sliding_mode(criterion: &mut Criterion) -> Result<(), ControlError> {
 /// INDI on 3 axes with 3 actuators (the inverse of $G$ is cached at construction).
 fn indi(criterion: &mut Criterion) -> Result<(), ControlError> {
     let effectiveness = Matrix3::new(2.0, 0.1, 0.0, 0.0, 1.5, 0.2, 0.1, 0.0, 1.0);
-    let mut controller = Indi::new(effectiveness, [OutputLimits::symmetric(1.0)?; 3])?;
+    let mut controller = black_box(Indi::new(effectiveness, [OutputLimits::symmetric(1.0)?; 3])?);
     let pseudo_control = Vector3::new(0.3, -0.1, 0.2);
     let measured = IndiMeasurement {
         acceleration: Vector3::new(0.1, 0.0, -0.1),
@@ -127,7 +129,11 @@ fn geometric(criterion: &mut Criterion) -> Result<(), ControlError> {
         attitude: 0.5,
         rate: 0.2,
     };
-    let mut attitude = AttitudeController::new(gains, inertia, [OutputLimits::symmetric(1.0)?; 3])?;
+    let mut attitude = black_box(AttitudeController::new(
+        gains,
+        inertia,
+        [OutputLimits::symmetric(1.0)?; 3],
+    )?);
     let reference = AttitudeReference {
         attitude: UnitQuaternion::from_euler_angles(0.1, -0.2, 0.3),
         angular_velocity: Vector3::new(0.0, 0.5, 0.0),
@@ -146,13 +152,13 @@ fn geometric(criterion: &mut Criterion) -> Result<(), ControlError> {
         velocity: 4.0,
     };
     let gravity = Vector3::new(0.0, 0.0, -9.81);
-    let mut pose = PoseController::new(
+    let mut pose = black_box(PoseController::new(
         position_gains,
         2.0,
         gravity,
         [OutputLimits::symmetric(40.0)?; 3],
         attitude,
-    )?;
+    )?);
     let pose_reference = PoseReference {
         position: Vector3::new(1.0, 0.0, 10.0),
         velocity: Vector3::new(0.5, 0.0, 0.0),
@@ -173,14 +179,14 @@ fn geometric(criterion: &mut Criterion) -> Result<(), ControlError> {
 /// Control allocation, 2 virtual axes and 6 actuators, with saturation active.
 fn allocation(criterion: &mut Criterion) -> Result<(), ControlError> {
     let effectiveness = Matrix2x6::new(1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, -1.0, 0.5, -0.5, 0.0, 0.0);
-    let limits = [OutputLimits::symmetric(0.3)?; 6];
+    let limits = black_box([OutputLimits::symmetric(0.3)?; 6]);
     let desired = Vector2::new(1.5, 0.4);
-    let config = WlsConfig {
+    let config = black_box(WlsConfig {
         virtual_weights: Vector2::new(1.0, 1.0),
         actuator_weights: Vector6::repeat(1.0),
         preferred: Vector6::zeros(),
         priority: 1.0e4,
-    };
+    });
     criterion.bench_function("redistributed_pinv_2x6_f64", |bencher| {
         bencher.iter(|| redistributed_pseudo_inverse(black_box(&effectiveness), black_box(&desired), &limits));
     });
