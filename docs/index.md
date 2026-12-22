@@ -15,10 +15,10 @@ Feedback control in Rust, written the way the math is written.
 
 Controllers only ever see the plant through its model and its measurements. They never know what
 vehicle or process they are driving. Building blocks (PID, feedforward, gain schedules,
-compensators, state feedback) compose by plain function calls, and every command is bounded and
+filters, compensators, state feedback) compose by plain function calls, and every command is bounded and
 finite. One `no_std`, panic-free API runs from a desktop simulation to a flight controller.
 
-!!! warning "Status: 0.6, pre-1.0"
+!!! warning "Status: 0.7, pre-1.0"
     Every controller on this site is implemented and tested. The `Controller` trait is frozen for
     1.0. The rest of the API may still change in a minor release (0.x) before then, and the
     [changelog](https://github.com/jbrodovsky/regulate/blob/main/CHANGELOG.md) marks what does.
@@ -71,6 +71,6 @@ Each layer depends only on the ones above it:
 | Tier | Scope | Status |
 |---|---|---|
 | 1: the everyday loop | PID, cascades, feedforward, gain scheduling | released |
-| 2: model-based design | LQR, LQI, LQG by composition, pole placement, lead-lag and notch | released |
+| 2: model-based design | LQR, LQI, LQG by composition, reference feedforward, pole placement, filters, lead-lag and notch | released |
 | 3: advanced control | Geometric control on SO(3) and SE(3), sliding mode, INDI, control allocation | released |
 | After v1 | Linear MPC, with the QP behind a solver trait | planned |

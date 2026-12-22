@@ -28,9 +28,8 @@ $N$ or nearly uncontrollable plants; prefer [LQR](lqr.md) there.
 
 Run the gain with [`linear::StateFeedback`](https://docs.rs/regulate/latest/regulate/linear/struct.StateFeedback.html),
 which computes $u = \operatorname{sat}(-K (x - x_r))$. Its setpoint is a state $x_r$, and it
-holds that state exactly only if $x_r$ is an equilibrium, one the plant stays at with zero input
-([issue #74](https://github.com/jbrodovsky/regulate/issues/74)). For other setpoints use
-[LQI](lqi.md).
+holds that state exactly only if the plant stays there with zero input. For other setpoints add a
+[reference feedforward](lqr.md#reference-feedforward), or use [LQI](lqi.md).
 
 ## Example
 

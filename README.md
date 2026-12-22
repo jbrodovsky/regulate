@@ -19,11 +19,11 @@
 
 Feedback control in Rust, written the way the math is written.
 
-> **Status:** 0.6, tiers 1 to 3. Tier 1: the `Controller` trait, a PID controller (anti-windup,
+> **Status:** 0.7, tiers 1 to 3. Tier 1: the `Controller` trait, a PID controller (anti-windup,
 > derivative filter, output and rate limits, bumpless transfer), cascaded loops with saturation
 > feedback, feedforward, gain scheduling, filters, and lead-lag and notch compensators. Tier 2: discrete
-> state-space models, the discrete Riccati equation, LQR and LQI state feedback, and pole
-> placement. Tier 3: geometric attitude, pose and translational control on SO(3) and SE(3), with
+> state-space models, the discrete Riccati equation, LQR and LQI state feedback, reference
+> feedforward, and pole placement. Tier 3: geometric attitude, pose and translational control on SO(3) and SE(3), with
 > pointing references for thrust vectoring, sliding mode control, INDI and control allocation. Canonical plants and step-response metrics check a loop.
 > Gains, limits and configs serialize with the `serde` feature. The crate builds for desktop and
 > bare-metal targets. The `Controller` trait is frozen for 1.0; the rest of the API may change
@@ -41,8 +41,8 @@ It is the control half of an open GNC stack, and the companion to [`estimate`](h
 
 ```toml
 [dependencies]
-regulate = "0.6"
-# On a microcontroller: regulate = { version = "0.6", default-features = false }
+regulate = "0.7"
+# On a microcontroller: regulate = { version = "0.7", default-features = false }
 ```
 
 ```rust
@@ -120,7 +120,7 @@ pub trait Controller {
 
 ```
 regulate/           core: controllers, structures, plants, metrics, ControlError (no_std)
-regulate-examples/  worked examples, their figures and two firmware builds (unpublished)
+regulate-examples/  worked examples, their figures, two firmware builds and embedded benchmarks (unpublished)
 xtask/              repository tooling (`cargo xtask doc-lint`)
 docs/               user guide (MkDocs); docs/design.md records design decisions
 ```
@@ -159,6 +159,7 @@ Controllers arrive in three tiers. Tier 1 is what most embedded loops need; tier
 | --------------------- | ------------------------------------------------------------------------------------ |
 | Discrete LQR / LQI    | Gains from the discrete algebraic Riccati equation; LQI adds integral action on the tracking error |
 | LQG                   | LQR or LQI fed any estimator's state estimate (composition, no extra type)           |
+| Reference feedforward | The state and input that hold an output setpoint, added before saturation            |
 | Pole placement        | Direct assignment of closed-loop eigenvalues                                         |
 | Filters               | Low-pass, filtered derivative and setpoint rate limiter                              |
 | Lead-lag and notch    | Classical compensators discretized with Tustin (and prewarping)                      |
@@ -180,13 +181,13 @@ Every controller merges only with evidence that it does what its equation says.
 - **Analytic ground truth:** closed-loop poles match the design; LQR gains match a reference DARE solution; Tustin-discretized compensators match their continuous frequency response below Nyquist.
 - **Closed-loop metrics:** step responses (`regulate::plants`, `regulate::metrics`) checked for rise time, overshoot, settling time and steady-state error against the analytic values for canonical plants (first-order lag, mass-spring-damper, DC motor, double integrator).
 - **Safety properties:** property-based tests (`proptest`) that outputs stay within limits and finite for any finite input, that the integrator does not wind up under saturation, and that a failed step leaves the controller unchanged.
-- **Embedded:** the `no_std` bare-metal build, the panic lints from the previous section, and the PID firmware example, run on an emulated Cortex-M4F under QEMU and checked against the same loop on the host.
+- **Embedded:** the `no_std` bare-metal build, the panic lints from the previous section, and the PID firmware example, run on an emulated Cortex-M4F under QEMU and checked against the same loop on the host. The instructions per update of every controller are counted there too, and a change of more than 10% fails CI.
 
 ## Layout
 
 ```
 regulate/           core crate (no_std): controllers, structures, plants, metrics, ControlError
-regulate-examples/  worked examples, their figures and two firmware builds (unpublished)
+regulate-examples/  worked examples, their figures, two firmware builds and embedded benchmarks (unpublished)
 xtask/              repository tooling (`cargo xtask doc-lint`)
 docs/               user guide (MkDocs); docs/design.md records design decisions
 mkdocs.yml          docs site config

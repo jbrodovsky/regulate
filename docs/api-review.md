@@ -1,8 +1,8 @@
 # API review (pre-1.0)
 
-A pass over the public API as of 0.5, against the
+Two passes over the public API, as of 0.5 and 0.7, against the
 [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/checklist.html) and this
-project's design rules. Items marked **Decision** needed the maintainer; their outcome is
+project's design rules. Items marked **Decision** need the maintainer, and the outcome is
 recorded with them. The rest are notes.
 
 ## What already holds
@@ -22,7 +22,7 @@ recorded with them. The rest are notes.
 - **No panics, no allocation, no `unsafe`, no `dyn`:** enforced by clippy and the bare-metal build.
 - **Dependencies:** only nalgebra (and serde, optional) in the public API; audited in CI.
 
-## Findings
+## First pass (0.5)
 
 1. **Freeze the `Controller` trait as it is.** **Decision: frozen** (James, 2026-12-14;
    design.md decision 18). Four associated types, `update(&setpoint, &measurement, time_step)`
@@ -64,6 +64,38 @@ recorded with them. The rest are notes.
    non-symmetric weight, bad limit). Option: split later; `#[non_exhaustive]` keeps that
    non-breaking. Note only.
 
+## Second pass (0.7)
+
+What changed since the first pass: `Plant` takes any number of inputs and outputs (breaking,
+design.md decision 23), state feedback has a reference feedforward (24), `compensator` has filters and
+`limits` a rate limiter (25), and `geometric` has pointing references and a translational controller
+(20). The points under "What already holds" still hold.
+
+1. **Types that cannot grow.** Adding a variant to a public enum, or a field to a struct with public
+   fields, is a breaking change after 1.0. The configs (`SlidingModeConfig`, `WlsConfig`,
+   `AttitudeGains`, `PositionGains`) have one field per symbol of a fixed equation, so they should
+   stay as they are. Two may well grow: `AntiWindup` (another scheme) and `StepMetrics` (another
+   metric), which callers read but rarely build. **Decision, open.** Recommendation: mark those two
+   `#[non_exhaustive]` before 1.0.
+2. **The empty `mpc` module.** It is public and holds only a plan, and a 1.0 crate should not promise
+   a module it does not have. **Decision, open.** Recommendation: remove it before 1.0, and add it
+   back with the implementation, which is not a breaking change. The roadmap says the same thing.
+3. **`limits()` is missing on some controllers.** `Pid`, `AttitudeController` and
+   `TranslationController` return their limits. `StateFeedback`, `Lqi`, `SlidingMode` and `Indi`
+   do not. Adding it does not break anything, so it can come at any time.
+4. **`reset_to` is only on the new filters.** `LeadLag` and `Notch` start from zero, which is a
+   transient if the signal does not. Adding it does not break anything. A lag's settled output is its
+   gain times the input.
+5. **Two ways to state a filter's speed.** `PidBuilder::derivative_filter` takes a time constant
+   $T_f$, and the filters take a cutoff $\omega_c = 1 / T_f$. Each is what its own literature uses.
+   Note only.
+
 ## Before 1.0
 
-- The nalgebra 1.0 gate (decision 16, #36).
+- **The maintainer's part:** James's own examples (#33) and a full review of the API. They come first.
+- **Two open decisions** from the second pass: `#[non_exhaustive]` on `AntiWindup` and `StepMetrics`, and
+  the empty `mpc` module. Both are small.
+- **The nalgebra gate** (decision 16, #36). nalgebra is at 0.35 and is part of the public API, so either
+  1.0 waits for nalgebra 1.0, or a new nalgebra version means a new major version of regulate.
+- **An attitude type of its own** (decision 21), if a shared Lie-groups crate exists by then.
+- **CI:** make the semver check a gate instead of a report.

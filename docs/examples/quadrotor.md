@@ -4,7 +4,9 @@ A quadrotor flies onto a circle from rest, tilted and out of place.
 
 regulate has no multirotor controller. A body that can push only along one axis is wired from
 three generic blocks of the `geometric` module, after Lee, Leok and McClamroch's control on
-SE(3). ## The vehicle
+SE(3).
+
+## The vehicle
 
 The plant is a rigid body of mass $m = 1.5$ kg and inertia
 $J = \operatorname{diag}(0.02, 0.02, 0.04)$ kg·m², in a $z$-up world, with the thrust $f$ along
@@ -38,7 +40,7 @@ Each period, at 1 kHz:
 The derivatives of $f_d$ come from the reference alone (differential flatness):
 $\dot{f}_d = m x_d^{(3)}$ and $\ddot{f}_d = m x_d^{(4)}$. That is exact on the reference. Off it,
 they miss the derivative of the feedback term, and the loop still converges because the attitude
-loop is ten times faster than the translational one; 
+loop is ten times faster than the translational one;
 [Composing thrust-vectored control](../controllers/pointing.md#composing-thrust-vectored-control) says what
 that does and does not guarantee. The force limits, ±40 N per axis, sit above the reference force
 $m(\ddot{x}_d - g)$, at most 15 N on the circle, so they never clip it there and the feedforward

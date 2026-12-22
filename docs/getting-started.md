@@ -4,12 +4,12 @@ In `Cargo.toml`:
 
 ```toml
 [dependencies]
-regulate = "0.6"
+regulate = "0.7"
 nalgebra = "0.35"
 ```
 
 `nalgebra` supplies the vectors and matrices of the model-based controllers. A PID loop does not
-need it. `regulate` 0.6 needs version 0.35 exactly, because its API takes nalgebra's types (it also
+need it. `regulate` 0.7 needs version 0.35 exactly, because its API takes nalgebra's types (it also
 re-exports the crate as `regulate::nalgebra`).
 
 Before 1.0, a minor release (0.x) may contain breaking changes; the
@@ -30,11 +30,11 @@ back, and the build fails.
 
 ```toml
 [dependencies]
-regulate = { version = "0.6", default-features = false, features = ["libm"] }
+regulate = { version = "0.7", default-features = false, features = ["libm"] }
 nalgebra = { version = "0.35", default-features = false }
 ```
 
-PID, cascades, feedforward, gain schedules and sliding mode control work without `libm` as well.
+PID, cascades, feedforward, gain schedules, setpoint ramps and sliding mode control work without `libm` as well.
 
 ## The shape of a program
 
