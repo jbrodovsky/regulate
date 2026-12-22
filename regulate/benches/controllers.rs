@@ -1,19 +1,23 @@
 //! Desktop timing of one controller update, with criterion. Run with `cargo bench -p regulate`.
 //!
 //! Each benchmark measures a single `update` (or allocation) on warm state, the cost a control
-//! loop pays per step. Embedded cycle counts are measured separately (docs/benchmarks.md).
+//! loop pays per step. `regulate-examples/benchmarks` counts instructions for the same cases on a
+//! Cortex-M4F (docs/benchmarks.md).
 
 use std::hint::black_box;
 
 use criterion::Criterion;
-use nalgebra::{Matrix2, Matrix2x6, Matrix3, Matrix4, Matrix4x2, UnitQuaternion, Vector2, Vector3, Vector4, Vector6};
+use nalgebra::{
+    Matrix2, Matrix2x4, Matrix2x6, Matrix3, Matrix4, Matrix4x2, UnitQuaternion, Vector2, Vector3, Vector4, Vector6,
+};
 use regulate::allocation::{WlsConfig, redistributed_pseudo_inverse, weighted_least_squares};
-use regulate::compensator::LeadLag;
+use regulate::compensator::{FilteredDerivative, LeadLag, LowPass, SecondOrderLowPass};
 use regulate::geometric::{
     AttitudeController, AttitudeGains, AttitudeReference, AttitudeState, PoseController, PoseReference, PoseState,
     PositionGains,
 };
-use regulate::linear::{StateFeedback, lqr_gain};
+use regulate::limits::RateLimiter;
+use regulate::linear::{DiscreteStateSpace, StateFeedback, lqr_gain};
 use regulate::nonlinear::{Indi, IndiMeasurement, PhaseState, SlidingMode, SlidingModeConfig};
 use regulate::pid::{AntiWindup, Gains, Pid};
 use regulate::{ControlError, Controller, OutputLimits};
@@ -32,16 +36,32 @@ fn pid(criterion: &mut Criterion) -> Result<(), ControlError> {
     Ok(())
 }
 
-/// Lead-lag compensator at a fixed step (coefficients cached).
-fn lead_lag(criterion: &mut Criterion) -> Result<(), ControlError> {
+/// Filters at a fixed step (coefficients cached).
+fn filters(criterion: &mut Criterion) -> Result<(), ControlError> {
     let mut compensator = LeadLag::new(2.0, 5.0, 50.0)?;
     criterion.bench_function("lead_lag_update_f64", |bencher| {
         bencher.iter(|| compensator.update(black_box(0.3), black_box(0.001)));
     });
+    let mut low_pass = LowPass::new(50.0)?;
+    criterion.bench_function("low_pass_update_f64", |bencher| {
+        bencher.iter(|| low_pass.update(black_box(0.3), black_box(0.001)));
+    });
+    let mut second_order = SecondOrderLowPass::new(50.0, 0.7)?;
+    criterion.bench_function("second_order_low_pass_update_f64", |bencher| {
+        bencher.iter(|| second_order.update(black_box(0.3), black_box(0.001)));
+    });
+    let mut derivative = FilteredDerivative::new(50.0)?;
+    criterion.bench_function("filtered_derivative_update_f64", |bencher| {
+        bencher.iter(|| derivative.update(black_box(0.3), black_box(0.001)));
+    });
+    let mut ramp = RateLimiter::new(1e-6)?; // slow enough to keep ramping
+    criterion.bench_function("rate_limiter_update_f64", |bencher| {
+        bencher.iter(|| ramp.update(black_box(1.0), black_box(0.001)));
+    });
     Ok(())
 }
 
-/// Saturated full-state feedback, 4 states and 2 inputs.
+/// Saturated full-state feedback, 4 states and 2 inputs, alone and with reference feedforward.
 fn state_feedback(criterion: &mut Criterion) -> Result<(), ControlError> {
     let a = Matrix4::new(
         1.0, 0.01, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.01, 0.0, 0.0, 0.0, 1.0,
@@ -53,6 +73,15 @@ fn state_feedback(criterion: &mut Criterion) -> Result<(), ControlError> {
     let state = Vector4::new(0.1, 0.0, -0.1, 0.0);
     criterion.bench_function("state_feedback_4x2_update_f64", |bencher| {
         bencher.iter(|| controller.update(black_box(&reference), black_box(&state), black_box(0.01)));
+    });
+    let positions = Matrix2x4::new(1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0);
+    let gains = DiscreteStateSpace::new(a, b, positions, Matrix2::zeros(), 0.01)?.reference_gains()?;
+    let setpoint = Vector2::new(0.2, -0.2);
+    criterion.bench_function("reference_feedforward_4x2_update_f64", |bencher| {
+        bencher.iter(|| {
+            let (reference, feedforward) = gains.equilibrium(black_box(&setpoint));
+            controller.update_with_feedforward(&reference, black_box(&state), &feedforward, black_box(0.01))
+        });
     });
     Ok(())
 }
@@ -165,7 +194,7 @@ fn allocation(criterion: &mut Criterion) -> Result<(), ControlError> {
 fn main() -> Result<(), ControlError> {
     let mut criterion = Criterion::default().configure_from_args();
     pid(&mut criterion)?;
-    lead_lag(&mut criterion)?;
+    filters(&mut criterion)?;
     state_feedback(&mut criterion)?;
     sliding_mode(&mut criterion)?;
     indi(&mut criterion)?;

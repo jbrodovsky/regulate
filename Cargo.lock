@@ -1310,6 +1310,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "regulate-benchmarks"
+version = "0.6.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "cortex-m-semihosting",
+ "nalgebra",
+ "panic-semihosting",
+ "regulate",
+]
+
+[[package]]
 name = "regulate-examples"
 version = "0.6.0"
 dependencies = [
