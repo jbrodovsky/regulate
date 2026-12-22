@@ -1,0 +1,29 @@
+[package]
+name = "regulate-benchmarks"
+description = "Instructions per controller update on a Cortex-M4F, counted under QEMU."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# A measurement, never published.
+publish = false
+
+[[bin]]
+name = "regulate-benchmarks"
+bench = false
+
+[dependencies]
+nalgebra = { version = "0.35", default-features = false }
+regulate = { path = "../../regulate", default-features = false, features = ["libm"] }
+
+# The bare-metal runtime, for `thumbv7em-none-eabihf` only.
+[target.'cfg(target_os = "none")'.dependencies]
+cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
+cortex-m-rt = "0.7"
+cortex-m-semihosting = "0.5"
+panic-semihosting = { version = "0.6", features = ["exit"] }
+
+[lints]
+workspace = true

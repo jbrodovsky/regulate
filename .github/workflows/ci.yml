@@ -48,11 +48,11 @@ jobs:
           # from the no_std rows, where their dependencies on the core would hide which features
           # each row turns on.
           - name: no_std
-            flags: --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --no-default-features
+            flags: --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --exclude regulate-benchmarks --no-default-features
           - name: no_std + alloc
-            flags: --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --no-default-features --features alloc
+            flags: --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --exclude regulate-benchmarks --no-default-features --features alloc
           - name: no_std + libm
-            flags: --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --no-default-features --features libm
+            flags: --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --exclude regulate-benchmarks --no-default-features --features libm
           - name: serde
             flags: --features serde
     steps:
@@ -193,6 +193,7 @@ jobs:
       # host half.
       - run: cargo clippy -p regulate-firmware --target thumbv7em-none-eabihf
       - run: cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
+      - run: cargo clippy -p regulate-benchmarks --target thumbv7em-none-eabihf
       # The Nucleo motor drive. No CI job has the board, so building it is the check on main.rs.
       - run: cargo clippy -p regulate-motor-drive --target thumbv7em-none-eabihf
       - run: cargo build --profile firmware -p regulate-motor-drive --target thumbv7em-none-eabihf
@@ -200,7 +201,7 @@ jobs:
         run: size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware target/thumbv7em-none-eabihf/firmware/regulate-motor-drive
 
   qemu:
-    name: PID firmware under QEMU (Cortex-M4F)
+    name: firmware and instruction counts under QEMU (Cortex-M4F)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -223,3 +224,14 @@ jobs:
       - run: cat target/firmware-qemu.txt
       # The same loop on the host: its rows and metrics must agree to the stated tolerance.
       - run: cargo run --release -p regulate-firmware -- --compare target/firmware-qemu.txt
+      # Instructions per update of every controller, against the committed table that the user
+      # guide shows. Printed before the check, so an intended change can be copied from the log.
+      - run: cargo build --release -p regulate-benchmarks --target thumbv7em-none-eabihf
+      - name: Count instructions under QEMU
+        run: >-
+          timeout 300 qemu-system-arm -machine mps2-an386 -nographic
+          -semihosting-config enable=on,target=native -icount shift=0
+          -kernel target/thumbv7em-none-eabihf/release/regulate-benchmarks
+          > target/benchmarks-qemu.md
+      - run: cat target/benchmarks-qemu.md
+      - run: cargo run --release -p regulate-benchmarks -- --compare target/benchmarks-qemu.md regulate-examples/benchmarks/baseline.md

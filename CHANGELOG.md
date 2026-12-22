@@ -35,6 +35,8 @@ minor version bump (0.x) may contain breaking changes.
 - Filters for the signals around a loop (#77): `compensator::LowPass`, `SecondOrderLowPass` and
   `FilteredDerivative`, and `limits::RateLimiter` to ramp a setpoint. Each has a `reset_to` that
   starts it settled at the first measurement.
+- Instructions per update of every controller on a Cortex-M4F, counted under QEMU and checked in CI
+  (#32). The table is on the user guide's Benchmarks page.
 - `plants::StateVector`, the operation `rk4_step` needs from a state: arrays, `SVector`, or a struct
   of your own.
 - `linear::ContinuousStateSpace` implements `Plant`, so a linear design can be simulated between

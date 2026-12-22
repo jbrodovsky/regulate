@@ -33,15 +33,15 @@ clippy-default:
 # do not unify extra features in; `bare-metal` lints the firmware for the target.
 # clippy (no_std)
 clippy-no-std:
-    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --all-targets --no-default-features
+    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --exclude regulate-benchmarks --all-targets --no-default-features
 
 # clippy (no_std + alloc)
 clippy-no-std-alloc:
-    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --all-targets --no-default-features --features alloc
+    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --exclude regulate-benchmarks --all-targets --no-default-features --features alloc
 
 # clippy (no_std + libm)
 clippy-no-std-libm:
-    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --all-targets --no-default-features --features libm
+    cargo clippy --workspace --exclude regulate-examples --exclude regulate-firmware --exclude regulate-motor-drive --exclude regulate-benchmarks --all-targets --no-default-features --features libm
 
 # clippy (serde)
 clippy-serde:
@@ -101,14 +101,26 @@ bare-metal:
     cargo build -p regulate --no-default-features --features libm,serde --target thumbv7em-none-eabihf
     cargo clippy -p regulate-firmware --target thumbv7em-none-eabihf
     cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
+    cargo clippy -p regulate-benchmarks --target thumbv7em-none-eabihf
     cargo clippy -p regulate-motor-drive --target thumbv7em-none-eabihf
     cargo build --profile firmware -p regulate-motor-drive --target thumbv7em-none-eabihf
     size -A target/thumbv7em-none-eabihf/firmware/regulate-firmware target/thumbv7em-none-eabihf/firmware/regulate-motor-drive
 
 # Needs `qemu-system-arm` (Debian and Ubuntu: `sudo apt install qemu-system-arm`).
+# Everything CI runs under QEMU.
+qemu: qemu-firmware qemu-benchmarks
+
 # PID firmware under QEMU (Cortex-M4F), checked against the same loop on the host.
-qemu:
+qemu-firmware:
     cargo build --profile firmware -p regulate-firmware --target thumbv7em-none-eabihf
     timeout 300 qemu-system-arm -machine mps2-an386 -nographic -semihosting-config enable=on,target=native -icount shift=0 -kernel target/thumbv7em-none-eabihf/firmware/regulate-firmware > target/firmware-qemu.txt
     cat target/firmware-qemu.txt
     cargo run --release -p regulate-firmware -- --compare target/firmware-qemu.txt
+
+# To accept an intended change, copy target/benchmarks-qemu.md over the baseline.
+# Instructions per controller update under QEMU, checked against the table in the user guide.
+qemu-benchmarks:
+    cargo build --release -p regulate-benchmarks --target thumbv7em-none-eabihf
+    timeout 300 qemu-system-arm -machine mps2-an386 -nographic -semihosting-config enable=on,target=native -icount shift=0 -kernel target/thumbv7em-none-eabihf/release/regulate-benchmarks > target/benchmarks-qemu.md
+    cat target/benchmarks-qemu.md
+    cargo run --release -p regulate-benchmarks -- --compare target/benchmarks-qemu.md regulate-examples/benchmarks/baseline.md
