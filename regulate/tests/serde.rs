@@ -69,7 +69,6 @@ fn geometric_gains_and_references_round_trip() {
     };
     let text = serde_json::to_string(&reference).unwrap();
     let loaded = serde_json::from_str::<AttitudeReference<f64>>(&text).unwrap();
-    // nalgebra renormalizes a unit quaternion on load, so it matches to rounding, not bitwise.
     assert!(loaded.attitude.angle_to(&reference.attitude) < 1e-12);
     assert_eq!(loaded.angular_velocity, reference.angular_velocity);
     assert_eq!(loaded.angular_acceleration, reference.angular_acceleration);
@@ -128,4 +127,24 @@ fn reference_gains_round_trip() {
     };
     let text = serde_json::to_string(&gains).unwrap();
     assert_eq!(serde_json::from_str::<ReferenceGains<f64, 2, 1>>(&text).unwrap(), gains);
+}
+
+/// Regression test for <https://github.com/jbrodovsky/regulate/issues/97>.
+#[test]
+fn an_attitude_that_is_not_unit_length_is_rejected() {
+    use regulate::geometric::{AttitudeReference, AttitudeState};
+
+    for quaternion in ["[0.0,0.0,0.0,0.0]", "[10.0,0.0,0.0,0.0]", "[0.0,0.0,0.0,0.5]"] {
+        let state = format!(r#"{{"attitude":{quaternion},"angular_velocity":[0.0,0.0,0.0]}}"#);
+        assert!(
+            serde_json::from_str::<AttitudeState<f64>>(&state).is_err(),
+            "{quaternion}"
+        );
+        let reference = format!(
+            r#"{{"attitude":{quaternion},"angular_velocity":[0.0,0.0,0.0],"angular_acceleration":[0.0,0.0,0.0]}}"#
+        );
+        assert!(serde_json::from_str::<AttitudeReference<f64>>(&reference).is_err());
+    }
+    let level = r#"{"attitude":[0.0,0.0,0.0,1.0],"angular_velocity":[0.0,0.0,0.0]}"#;
+    assert!(serde_json::from_str::<AttitudeState<f64>>(level).is_ok());
 }
