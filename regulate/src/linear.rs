@@ -304,7 +304,9 @@ fn structured_doubling<T: Real + RealField, S: DoublingMatrix<T>>(
         solution = next_solution;
         // A_k is the closed loop raised to the power 2^k, so it dies out only for the
         // stabilizing solution. H_k alone can settle at another one, such as P = 0 when Q = 0.
-        let settled = change <= T::default_epsilon() * Real::max(T::ONE, solution.row_sum_norm());
+        // A norm that overflows would pass any change as small.
+        let size = solution.row_sum_norm();
+        let settled = size.is_finite() && change <= T::default_epsilon() * Real::max(T::ONE, size);
         if settled && transition.row_sum_norm() <= T::HALF {
             // Halved before adding, so that a large solution does not overflow.
             let symmetric = solution.scaled(T::HALF).plus(&solution.transposed().scaled(T::HALF));

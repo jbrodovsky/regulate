@@ -82,3 +82,16 @@ fn a_huge_asymmetric_matrix_is_rejected() {
     );
     assert_eq!(controller.map(|_| ()), Err(ControlError::InvalidParameter));
 }
+
+#[test]
+fn a_solution_whose_norm_overflows_is_not_reported_as_settled() {
+    let a = nalgebra::Matrix2::identity() * 0.1;
+    let state_cost = nalgebra::Matrix2::from_element(1e308);
+    let solution = regulate::linear::solve_dare(
+        &a,
+        &nalgebra::Matrix2::zeros(),
+        &state_cost,
+        &nalgebra::Matrix2::identity(),
+    );
+    assert_eq!(solution, Err(regulate::ControlError::NotConverged));
+}
