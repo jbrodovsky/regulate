@@ -130,6 +130,7 @@ fn reference_gains_round_trip() {
 }
 
 /// Regression test for <https://github.com/jbrodovsky/regulate/issues/97>.
+#[cfg(any(feature = "std", feature = "libm"))]
 #[test]
 fn an_attitude_that_is_not_unit_length_is_rejected() {
     use regulate::geometric::{AttitudeReference, AttitudeState};
