@@ -525,8 +525,8 @@ impl<T: Real> DcMotor<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub fn dc_gain(&self) -> T {
-        let back_emf_damping = self.motor_constant * self.motor_constant;
-        self.motor_constant / (self.resistance * self.friction + back_emf_damping)
+        // K / (R b + K^2), divided through by K so that K^2 cannot underflow or overflow.
+        T::ONE / (self.resistance * (self.friction / self.motor_constant) + self.motor_constant)
     }
 }
 

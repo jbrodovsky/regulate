@@ -519,6 +519,17 @@ fn perpendicular_tolerance<T: Real + RealField>() -> T {
     nalgebra::convert(1e-3)
 }
 
+/// Returns $\lVert w \rVert$, scaled by the largest component so that the squares neither
+/// overflow nor underflow.
+fn scaled_norm<T: Real + RealField>(vector: &Vector3<T>) -> T {
+    let peak = vector.amax();
+    if peak == T::ZERO {
+        T::ZERO
+    } else {
+        peak * vector.unscale(peak).norm()
+    }
+}
+
 /// Returns the unit vector $u = w / \lVert w \rVert$ and its first two time derivatives.
 ///
 /// ```math
@@ -527,7 +538,7 @@ fn perpendicular_tolerance<T: Real + RealField>() -> T {
 ///   - u \lVert \dot{u} \rVert^2, \qquad n = \lVert w \rVert
 /// ```
 fn normalized<T: Real + RealField>(vector: &VectorDerivatives<T>) -> Result<VectorDerivatives<T>, ControlError> {
-    let norm = vector.value.norm();
+    let norm = scaled_norm(&vector.value);
     if !Real::is_finite(norm) {
         return Err(ControlError::NonFinite);
     }
@@ -760,7 +771,7 @@ impl<T: Real + RealField> PointingFrame<T> {
         }
         let third = normalized(pointing)?;
         let perpendicular = cross(&third, heading);
-        if perpendicular.value.norm() <= direction_tolerance::<T>() * heading.value.norm() {
+        if scaled_norm(&perpendicular.value) <= direction_tolerance::<T>() * scaled_norm(&heading.value) {
             return Err(ControlError::InvalidParameter);
         }
         let second = normalized(&perpendicular)?;
