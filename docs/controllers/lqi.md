@@ -29,8 +29,10 @@ LQR on the augmented state $[x; z]$, and runs $u = \operatorname{sat}(-K_x x - K
 Anti-windup is conditional integration, as in `Pid`. With $v$ the command before saturation and
 $e = y_r - C x$, integrating the error would move the command by $\Delta v = -K_z e$. A channel
 $j$ is held when it is at a limit and that would push it further past it,
-$(v_j - u_j) \Delta v_j > 0$. While any channel is held, the integrator takes only the part of
-$e$ that the rows of $K_z$ for the other channels can act on. So it keeps working through the inputs that are still free when only some saturate, it
+$(v_j - u_j) \Delta v_j > 0$. If the rows of $K_z$ for the other channels span every output,
+those channels can follow the error alone and it is integrated whole. Otherwise its components
+along the held rows are removed, so that no held channel moves. So it keeps working through the
+inputs that are still free when only some saturate, it
 unwinds as soon as the error turns, and the loop always comes back from a setpoint the plant
 could not reach.
 
