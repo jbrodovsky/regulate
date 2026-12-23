@@ -128,9 +128,13 @@ const MAX_DOUBLING_STEPS: usize = 64;
 pub(crate) fn check_symmetric<T: Real + RealField, const N: usize>(
     matrix: &SMatrix<T, N, N>,
 ) -> Result<(), ControlError> {
-    let asymmetry = infinity_norm(&(matrix - matrix.transpose()));
+    // Both sides are divided by the largest entry, or the row sums could overflow to infinity,
+    // which would accept any asymmetry.
+    let peak = Real::max(T::ONE, matrix.amax());
+    let scaled = matrix.unscale(peak);
+    let asymmetry = infinity_norm(&(scaled - scaled.transpose()));
     let tolerance =
-        T::default_epsilon() * (T::ONE + T::ONE) * (T::ONE + T::ONE) * Real::max(T::ONE, infinity_norm(matrix));
+        T::default_epsilon() * (T::ONE + T::ONE) * (T::ONE + T::ONE) * Real::max(T::ONE / peak, infinity_norm(&scaled));
     if asymmetry <= tolerance {
         Ok(())
     } else {
@@ -177,7 +181,8 @@ pub(crate) fn check_symmetric<T: Real + RealField, const N: usize>(
 /// - [`ControlError::InvalidParameter`] if $Q$ is not symmetric or $R$ is not symmetric
 ///   positive definite.
 /// - [`ControlError::NotConverged`] if the iteration diverges, hits a singular matrix or its bound,
-///   which happens when no stabilizing solution exists.
+///   which happens when no stabilizing solution exists. It also happens when an unstable mode of
+///   $A$ carries no weight in $Q$: the iteration cannot find the stabilizing solution then.
 ///
 /// # Examples
 ///
@@ -297,8 +302,15 @@ fn structured_doubling<T: Real + RealField, S: DoublingMatrix<T>>(
         }
         let change = next_solution.minus(&solution).row_sum_norm();
         solution = next_solution;
-        if change <= T::default_epsilon() * Real::max(T::ONE, solution.row_sum_norm()) {
-            return Ok(solution.plus(&solution.transposed()).scaled(T::HALF));
+        // A_k is the closed loop raised to the power 2^k, so it dies out only for the
+        // stabilizing solution. H_k alone can settle at another one, such as P = 0 when Q = 0.
+        // A norm that overflows would pass any change as small.
+        let size = solution.row_sum_norm();
+        let settled = size.is_finite() && change <= T::default_epsilon() * Real::max(T::ONE, size);
+        if settled && transition.row_sum_norm() <= T::HALF {
+            // Halved before adding, so that a large solution does not overflow.
+            let symmetric = solution.scaled(T::HALF).plus(&solution.transposed().scaled(T::HALF));
+            return Ok(symmetric);
         }
     }
     Err(ControlError::NotConverged)
