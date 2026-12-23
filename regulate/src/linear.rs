@@ -1486,12 +1486,13 @@ impl<T: Real + RealField, const N: usize, const M: usize> Controller for StateFe
 ///
 /// Anti-windup is conditional integration. With $v_k$ the command before saturation and
 /// $e_k = y_{r,k} - C x_k$, integrating the error would move the command by
-/// $\Delta v_k = -K_z e_k$. The integrator holds only when no input can follow that: every
-/// channel $j$ the step would move is at a limit and would be pushed further past it,
-/// $(v_{k,j} - u_{k,j}) \Delta v_{k,j} > 0$. Otherwise it integrates. So it stops winding up
-/// against a limit, keeps working through the inputs that are still free when only some
-/// saturate, and unwinds as soon as the error turns: a spell of setpoints the plant cannot reach
-/// is always recovered from. The plant must have no feedthrough ($D = 0$).
+/// $\Delta v_k = -K_z e_k$. A channel $j$ is held when it is at a limit and that would push it
+/// further past it, $(v_{k,j} - u_{k,j}) \Delta v_{k,j} > 0$. While any channel is held and the
+/// rows of $K_z$ for the others do not span every output, the integrator drops the components of
+/// $e_k$ along the held rows. So it stops winding up against a limit, keeps working through the
+/// inputs that are still
+/// free when only some saturate, and unwinds as soon as the error turns: a spell of setpoints the
+/// plant cannot reach is always recovered from. The plant must have no feedthrough ($D = 0$).
 ///
 /// # Examples
 ///
@@ -1692,6 +1693,87 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T,
     }
 }
 
+impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T, N, M, P> {
+    /// Returns the part of the output error $e$ that may be integrated while channels saturate.
+    ///
+    /// Integrating $e$ moves the unsaturated command by $-K_z e$. A channel is held when that
+    /// would push it further past its limit. With $k_j$ the rows of $K_z$:
+    ///
+    /// - If the rows of the channels that are not held span every output, $e$ is integrated whole:
+    ///   the integrator can still move those channels in any direction. This looks only at $K_z$.
+    ///   If the plant's free inputs cannot move the output along $e$, the error does not decay and
+    ///   the integrator keeps winding up against the held channel.
+    /// - Otherwise the components of $e$ along the rows of the held channels are removed, so that
+    ///   no held channel moves.
+    fn integrable_error(&self, excess: &SVector<T, M>, output_error: SVector<T, P>) -> SVector<T, P> {
+        let mut error = output_error;
+        let mut held = [false; M];
+        // Projecting can turn another channel toward its limit, so repeat. Each pass holds at
+        // least one more channel or is the last, so M passes are enough.
+        for _ in 0..M {
+            let command_change = -(self.integral_gain * error);
+            let mut newly_held = false;
+            for (is_held, (past, change)) in held.iter_mut().zip(excess.iter().zip(command_change.iter())) {
+                // Signs are compared, because a product of two tiny numbers can round to zero.
+                let pushes = (*past > T::ZERO && *change > T::ZERO) || (*past < T::ZERO && *change < T::ZERO);
+                if !*is_held && pushes {
+                    *is_held = true;
+                    newly_held = true;
+                }
+            }
+            if !newly_held {
+                break;
+            }
+            error = self.without_held_directions(&held, output_error);
+        }
+        error
+    }
+
+    /// Returns `vector` unchanged if the free rows of $K_z$ span every output, and otherwise
+    /// with its components along the held rows removed.
+    fn without_held_directions(&self, held: &[bool; M], vector: SVector<T, P>) -> SVector<T, P> {
+        let (_, free_rank) = self.row_basis(held, false);
+        if free_rank >= P {
+            return vector;
+        }
+        let (held_basis, held_rank) = self.row_basis(held, true);
+        if held_rank >= P {
+            // Nothing is left, and returning zero keeps rounding out of the integrator.
+            return SVector::zeros();
+        }
+        held_basis
+            .iter()
+            .fold(vector, |rest, direction| rest - direction * direction.dot(&rest))
+    }
+
+    /// Returns an orthonormal basis of the rows of $K_z$ whose held flag is `wanted`, padded with
+    /// zero vectors, and the number of rows in it.
+    fn row_basis(&self, held: &[bool; M], wanted: bool) -> ([SVector<T, P>; M], usize) {
+        let mut basis = [SVector::<T, P>::zeros(); M];
+        let mut rank = 0_usize;
+        for ((row, is_held), slot) in self.integral_gain.row_iter().zip(held).zip(0..M) {
+            if *is_held != wanted {
+                continue;
+            }
+            let row = row.transpose();
+            let mut direction = row;
+            for earlier in &basis {
+                direction -= earlier * earlier.dot(&direction);
+            }
+            let length = direction.norm();
+            // A row already spanned by the earlier ones adds no direction.
+            if length > row.norm() * Real::sqrt(T::default_epsilon()) {
+                direction.unscale_mut(length);
+                rank = rank.saturating_add(1);
+                if let Some(next) = basis.get_mut(slot) {
+                    *next = direction;
+                }
+            }
+        }
+        (basis, rank)
+    }
+}
+
 impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Controller for Lqi<T, N, M, P> {
     type Scalar = T;
     type Setpoint = SVector<T, P>;
@@ -1701,18 +1783,15 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contro
     /// Computes $u_k = \operatorname{sat}(-K_x x_k - K_z z_k)$, then integrates the output error.
     ///
     /// ```math
-    /// z_{k+1} = \begin{cases}
-    /// z_k & (v_{k,j} - u_{k,j}) \, \Delta v_{k,j} > 0
-    ///       \text{ for every channel } j \text{ with } \Delta v_{k,j} \ne 0 \\
-    /// z_k + e_k & \text{otherwise}
-    /// \end{cases}
+    /// z_{k+1} = z_k + \Pi_k e_k,
     /// \qquad e_k = y_{r,k} - C x_k, \quad \Delta v_k = -K_z e_k
     /// ```
     ///
     /// Here $v_k$ is the command before saturation, so $v_k - u_k$ is zero on every channel inside
-    /// its limits, and $\Delta v_k$ is how the step would move $v$. The integrator holds only when
-    /// every channel the step would move is pushed further past a limit; a step that moves no
-    /// channel is integrated.
+    /// its limits, and $\Delta v_k$ is how the step would move $v$. A channel is held when
+    /// $(v_{k,j} - u_{k,j}) \, \Delta v_{k,j} > 0$. $\Pi_k$ is the identity while no channel is
+    /// held, or while the rows of $K_z$ for the free channels span every output. Otherwise it
+    /// projects onto the orthogonal complement of the held rows.
     ///
     /// # Arguments
     ///
@@ -1763,24 +1842,10 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contro
         // v - u: how far the law's command is past the limits, zero on a channel inside them.
         let excess = unsaturated - command;
         let output_error = setpoint - self.output_matrix * measurement;
-        // -K_z e: how integrating this error would move the unsaturated command.
-        let command_change = -(self.integral_gain * output_error);
-        // Hold only if the step pushes some channel further past its limit and moves no channel
-        // that is free to follow it (inside its limits, or coming back from one).
-        let mut pushes_past_a_limit = false;
-        let mut moves_a_free_channel = false;
-        for (channel_excess, channel_change) in excess.iter().zip(command_change.iter()) {
-            if *channel_excess * *channel_change > T::ZERO {
-                pushes_past_a_limit = true;
-            } else if *channel_change != T::ZERO {
-                moves_a_free_channel = true;
-            }
-        }
-        if moves_a_free_channel || !pushes_past_a_limit {
-            let integral = self.integral + output_error;
-            check_finite(&integral)?;
-            self.integral = integral;
-        }
+        check_finite(&output_error)?;
+        let integral = self.integral + self.integrable_error(&excess, output_error);
+        check_finite(&integral)?;
+        self.integral = integral;
         Ok(command)
     }
 
@@ -2278,6 +2343,52 @@ mod tests {
             state = plant.next_state(&state, &input).unwrap();
         }
         assert!((state[0] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn lqi_does_not_push_a_held_channel_through_a_coupled_gain() {
+        let plant = DiscreteStateSpace::new(
+            Matrix2::identity() * 0.9,
+            Matrix2::identity() * 0.1,
+            Matrix2::identity(),
+            Matrix2::zeros(),
+            0.1,
+        )
+        .unwrap();
+        let limits = [OutputLimits::symmetric(1.0).unwrap(); 2];
+        let identity = Matrix2::identity();
+        let mut controller = Lqi::new(&plant, &identity, &identity, &identity, limits).unwrap();
+        controller.integral_gain = Matrix2::new(-1.0, -1.0, 0.0, -1.0);
+        // Channel 0 is past its upper limit, and integrating e as it is would push it further.
+        let error = controller.integrable_error(&Vector2::new(10.0, 0.0), Vector2::new(0.0, 1.0));
+        let change = -(controller.integral_gain * error);
+        assert!(change.x.abs() < 1e-12, "{change}");
+        assert!(change.y > 0.0, "{change}");
+    }
+
+    #[test]
+    fn lqi_integrates_the_whole_error_while_a_free_channel_covers_the_output() {
+        let plant = DiscreteStateSpace::new(
+            Matrix1::new(0.9),
+            Matrix1x2::new(0.1, 0.05),
+            Matrix1::new(1.0),
+            Matrix1x2::new(0.0, 0.0),
+            0.1,
+        )
+        .unwrap();
+        let limits = [OutputLimits::symmetric(1.0).unwrap(); 2];
+        let mut controller = Lqi::new(
+            &plant,
+            &Matrix1::new(1.0),
+            &Matrix1::new(0.1),
+            &Matrix2::identity(),
+            limits,
+        )
+        .unwrap();
+        controller.integral_gain = Vector2::new(-1.0, -0.5);
+        // Channel 0 is past its upper limit and e would push it further, but channel 1 is free.
+        let error = controller.integrable_error(&Vector2::new(10.0, 0.0), Vector1::new(1.0));
+        assert!((error.x - 1.0).abs() < 1e-12, "{error}");
     }
 
     #[test]
