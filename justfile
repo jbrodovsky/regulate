@@ -61,6 +61,8 @@ clippy-serde:
 test:
     cargo test --workspace
     cargo test -p regulate --features serde
+    cargo test -p regulate --no-default-features
+    cargo test -p regulate --no-default-features --features serde
 
 # examples: run every example; each exits non-zero if a result leaves its bounds.
 examples:

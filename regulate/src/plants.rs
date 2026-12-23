@@ -93,10 +93,14 @@ impl<T: Real, const N: usize> StateVector<T> for [T; N] {
     }
 }
 
-#[cfg(any(feature = "std", feature = "libm"))]
-impl<T: Real + nalgebra::RealField, const N: usize> StateVector<T> for nalgebra::SVector<T, N> {
+// Elementwise, so it needs neither `std` nor `libm`, which `nalgebra::RealField` does.
+impl<T: Real + nalgebra::Scalar, const N: usize> StateVector<T> for nalgebra::SVector<T, N> {
     fn add_scaled(&self, rate: &Self, scale: T) -> Self {
-        self + rate * scale
+        let mut result = *self;
+        for (value, &derivative) in result.iter_mut().zip(rate.iter()) {
+            *value += scale * derivative;
+        }
+        result
     }
 }
 
@@ -140,7 +144,7 @@ impl<T: Real + nalgebra::RealField, const N: usize> StateVector<T> for nalgebra:
 /// }
 ///
 /// let state = rk4_step(&TwoMotorCart, &Vector2::zeros(), &Vector2::new(1.0, 2.0), 1.0);
-/// assert!((state - Vector2::new(1.0, 2.0)).norm() < 1e-12);
+/// assert!((state.x - 1.0).abs() < 1e-12 && (state.y - 2.0).abs() < 1e-12);
 /// ```
 pub trait Plant<T: Real> {
     /// The state $x$.
