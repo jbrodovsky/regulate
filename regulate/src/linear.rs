@@ -1484,12 +1484,12 @@ impl<T: Real + RealField, const N: usize, const M: usize> Controller for StateFe
 ///
 /// Anti-windup is conditional integration. With $v_k$ the command before saturation and
 /// $e_k = y_{r,k} - C x_k$, integrating the error would move the command by
-/// $\Delta v_k = -K_z e_k$. The integrator holds only when no input can follow that: every
-/// channel $j$ the step would move is at a limit and would be pushed further past it,
-/// $(v_{k,j} - u_{k,j}) \Delta v_{k,j} > 0$. Otherwise it integrates. So it stops winding up
-/// against a limit, keeps working through the inputs that are still free when only some
-/// saturate, and unwinds as soon as the error turns: a spell of setpoints the plant cannot reach
-/// is always recovered from. The plant must have no feedthrough ($D = 0$).
+/// $\Delta v_k = -K_z e_k$. A channel $j$ is held when it is at a limit and that would push it
+/// further past it, $(v_{k,j} - u_{k,j}) \Delta v_{k,j} > 0$. While any channel is held, the
+/// integrator takes only the part of $e_k$ that the rows of $K_z$ for the other channels can act
+/// on. So it stops winding up against a limit, keeps working through the inputs that are still
+/// free when only some saturate, and unwinds as soon as the error turns: a spell of setpoints the
+/// plant cannot reach is always recovered from. The plant must have no feedthrough ($D = 0$).
 ///
 /// # Examples
 ///
@@ -1690,6 +1690,73 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T,
     }
 }
 
+impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T, N, M, P> {
+    /// Returns the part of the output error $e$ that may be integrated while channels saturate.
+    ///
+    /// Integrating $e$ moves the unsaturated command by $-K_z e$. While that would push some
+    /// channel further past its limit, $e$ is projected onto the span of the rows $k_j$ of $K_z$
+    /// that belong to the other channels:
+    ///
+    /// ```math
+    /// e \leftarrow \Pi e, \qquad
+    /// \Pi = \text{projector onto } \operatorname{span} \{ k_j : \text{channel } j
+    ///   \text{ not held} \}
+    /// ```
+    ///
+    /// So the integrator keeps only what some free channel can act on. With one input and one
+    /// output this holds it, or lets it run.
+    fn integrable_error(&self, excess: &SVector<T, M>, output_error: SVector<T, P>) -> SVector<T, P> {
+        let mut error = output_error;
+        let mut held = [false; M];
+        // Projecting can turn another channel toward its limit, so repeat. Each pass holds at
+        // least one more channel or is the last, so M passes are enough.
+        for _ in 0..M {
+            let command_change = -(self.integral_gain * error);
+            let mut newly_held = false;
+            for (is_held, (past, change)) in held.iter_mut().zip(excess.iter().zip(command_change.iter())) {
+                if !*is_held && *past * *change > T::ZERO {
+                    *is_held = true;
+                    newly_held = true;
+                }
+            }
+            if !newly_held {
+                break;
+            }
+            error = self.project_onto_free_rows(&held, output_error);
+        }
+        error
+    }
+
+    /// Returns `vector` projected onto the span of the rows of $K_z$ whose channel is not held.
+    fn project_onto_free_rows(&self, held: &[bool; M], vector: SVector<T, P>) -> SVector<T, P> {
+        let mut basis = [SVector::<T, P>::zeros(); M];
+        let mut projection = SVector::<T, P>::zeros();
+        let mut rank = 0_usize;
+        for ((row, is_held), slot) in self.integral_gain.row_iter().zip(held).zip(0..M) {
+            if *is_held {
+                continue;
+            }
+            let row = row.transpose();
+            let mut direction = row;
+            for earlier in &basis {
+                direction -= earlier * earlier.dot(&direction);
+            }
+            let length = direction.norm();
+            // A row already spanned by the earlier ones adds no direction.
+            if length > row.norm() * Real::sqrt(T::default_epsilon()) {
+                direction.unscale_mut(length);
+                projection += direction * direction.dot(&vector);
+                rank = rank.saturating_add(1);
+                if let Some(next) = basis.get_mut(slot) {
+                    *next = direction;
+                }
+            }
+        }
+        // Free rows that span every output leave the vector as it is, without rounding.
+        if rank >= P { vector } else { projection }
+    }
+}
+
 impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Controller for Lqi<T, N, M, P> {
     type Scalar = T;
     type Setpoint = SVector<T, P>;
@@ -1699,18 +1766,15 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contro
     /// Computes $u_k = \operatorname{sat}(-K_x x_k - K_z z_k)$, then integrates the output error.
     ///
     /// ```math
-    /// z_{k+1} = \begin{cases}
-    /// z_k & (v_{k,j} - u_{k,j}) \, \Delta v_{k,j} > 0
-    ///       \text{ for every channel } j \text{ with } \Delta v_{k,j} \ne 0 \\
-    /// z_k + e_k & \text{otherwise}
-    /// \end{cases}
+    /// z_{k+1} = z_k + \Pi_k e_k,
     /// \qquad e_k = y_{r,k} - C x_k, \quad \Delta v_k = -K_z e_k
     /// ```
     ///
     /// Here $v_k$ is the command before saturation, so $v_k - u_k$ is zero on every channel inside
-    /// its limits, and $\Delta v_k$ is how the step would move $v$. The integrator holds only when
-    /// every channel the step would move is pushed further past a limit; a step that moves no
-    /// channel is integrated.
+    /// its limits, and $\Delta v_k$ is how the step would move $v$. A channel is held when
+    /// $(v_{k,j} - u_{k,j}) \, \Delta v_{k,j} > 0$. $\Pi_k$ is the identity while no channel is
+    /// held, and otherwise projects onto the span of the rows of $K_z$ for the channels that are
+    /// not.
     ///
     /// # Arguments
     ///
@@ -1761,24 +1825,10 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Contro
         // v - u: how far the law's command is past the limits, zero on a channel inside them.
         let excess = unsaturated - command;
         let output_error = setpoint - self.output_matrix * measurement;
-        // -K_z e: how integrating this error would move the unsaturated command.
-        let command_change = -(self.integral_gain * output_error);
-        // Hold only if the step pushes some channel further past its limit and moves no channel
-        // that is free to follow it (inside its limits, or coming back from one).
-        let mut pushes_past_a_limit = false;
-        let mut moves_a_free_channel = false;
-        for (channel_excess, channel_change) in excess.iter().zip(command_change.iter()) {
-            if *channel_excess * *channel_change > T::ZERO {
-                pushes_past_a_limit = true;
-            } else if *channel_change != T::ZERO {
-                moves_a_free_channel = true;
-            }
-        }
-        if moves_a_free_channel || !pushes_past_a_limit {
-            let integral = self.integral + output_error;
-            check_finite(&integral)?;
-            self.integral = integral;
-        }
+        check_finite(&output_error)?;
+        let integral = self.integral + self.integrable_error(&excess, output_error);
+        check_finite(&integral)?;
+        self.integral = integral;
         Ok(command)
     }
 
