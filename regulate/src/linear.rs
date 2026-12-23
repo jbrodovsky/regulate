@@ -1378,7 +1378,7 @@ impl<T: Real + RealField, const N: usize, const M: usize> StateFeedback<T, N, M>
     ///
     /// # Errors
     ///
-    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$, and
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$ or the command would be, and
     /// [`ControlError::InvalidParameter`] if `time_step` is not positive.
     ///
     /// # Examples
@@ -1408,6 +1408,8 @@ impl<T: Real + RealField, const N: usize, const M: usize> StateFeedback<T, N, M>
         check_finite(measurement)?;
         check_finite(feedforward)?;
         let mut command = feedforward - self.gain * (measurement - setpoint);
+        // Checked before clamping, which would turn a NaN into a limit.
+        check_finite(&command)?;
         saturate(&mut command, &self.limits);
         Ok(command)
     }
@@ -1433,7 +1435,7 @@ impl<T: Real + RealField, const N: usize, const M: usize> Controller for StateFe
     ///
     /// # Errors
     ///
-    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$, and
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$ or the command would be, and
     /// [`ControlError::InvalidParameter`] if `time_step` is not positive.
     ///
     /// # Examples

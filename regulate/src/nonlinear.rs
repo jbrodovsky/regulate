@@ -220,7 +220,7 @@ impl<T: Real> SlidingMode<T> {
     ///
     /// # Errors
     ///
-    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$, and
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$ or the command would be, and
     /// [`ControlError::InvalidParameter`] if `time_step` is not positive.
     ///
     /// # Examples
@@ -248,6 +248,10 @@ impl<T: Real> SlidingMode<T> {
             return Err(ControlError::InvalidParameter);
         }
         let surface = self.surface(setpoint, measurement);
+        // Checked here because clamping would turn a NaN into -1.
+        if !surface.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
         let switching = (surface / self.config.boundary_layer).clamp(-T::ONE, T::ONE);
         let command = equivalent + self.config.switching_gain * switching;
         if command.is_finite() {
@@ -279,7 +283,7 @@ impl<T: Real> Controller for SlidingMode<T> {
     ///
     /// # Errors
     ///
-    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$, and
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$ or the command would be, and
     /// [`ControlError::InvalidParameter`] if `time_step` is not positive.
     ///
     /// # Examples
