@@ -8,6 +8,21 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Fixed
+
+- `Pid`'s clamping anti-windup integrates up to the limit instead of stalling below it or freezing
+  under a rate limit, and `saturation()` reports what the law asked for (#92).
+- `StateFeedback` and `SlidingMode` return `NonFinite` instead of clamping a NaN (#93).
+- `Lqi` holds saturated channels while the others keep integrating (#94).
+- `solve_dare`, and what builds on it, returns `NotConverged` instead of a gain that does not
+  stabilize, and overflow no longer defeats the symmetry check (#95).
+- `ackermann_gain`, `pseudo_inverse` and `Indi::new` reject matrices singular to working precision,
+  and `ackermann_gain` rejects unpaired complex poles (#96).
+- Attitudes that are not unit quaternions are rejected, on loading and by the controllers (#97).
+- Compensators, `Schedule`, `PointingFrame` and `DcMotor::dc_gain` no longer overflow or underflow
+  on valid inputs (#98).
+- The `no_std` tests pass (#99).
+
 ## [0.7.0] - 2026-12-21
 
 ### Changed
