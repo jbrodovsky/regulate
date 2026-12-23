@@ -283,7 +283,8 @@ pub enum AntiWindup<T: Real> {
     /// Conditional integration, the default.
     ///
     /// While the output saturates and the error would drive it further into saturation, the
-    /// integrator holds its value.
+    /// integrator advances only as far as takes the command to the limit, and holds its value once
+    /// the command is there.
     #[default]
     Clamping,
     /// Back-calculation with tracking time constant $T_t$, in seconds.
@@ -501,6 +502,16 @@ struct Terms<T> {
     /// $k_p e_k - k_d D_k + u_{\text{ff}}$: everything except the integral.
     non_integral: T,
     filtered_derivative: T,
+}
+
+/// The integrator and commands of one step, after anti-windup.
+struct Step<T> {
+    /// $I_k$.
+    integral: T,
+    /// $u_k$.
+    output: T,
+    /// $v_k$, what the law asked for before anti-windup.
+    requested: T,
 }
 
 /// A discrete PID controller with derivative on measurement, a filter and output limits.
@@ -897,10 +908,16 @@ impl<T: Real> Pid<T> {
         check_finite(&[feedforward])?;
         let mut terms = self.terms(setpoint, measurement, time_step);
         terms.non_integral += feedforward;
-        let (integral, output) = self.integrate(&terms, time_step);
-        let unsaturated = terms.non_integral + integral;
-        check_finite(&[unsaturated, integral, output, terms.filtered_derivative])?;
-        let saturation = Saturation::from_commands(unsaturated, output);
+        let step = self.integrate(&terms, time_step);
+        let Step { integral, output, .. } = step;
+        check_finite(&[
+            terms.non_integral + integral,
+            integral,
+            output,
+            terms.filtered_derivative,
+        ])?;
+        // Judged on what the law asked for, before anti-windup took any of it back.
+        let saturation = Saturation::from_commands(step.requested, output);
         self.commit(integral, &terms, measurement, output, saturation);
         Ok(output)
     }
@@ -937,8 +954,9 @@ impl<T: Real> Pid<T> {
         self.limits.clamp(rate_limited)
     }
 
-    /// Returns the integrator $I_k$ and command $u_k$ after any inhibition and anti-windup.
-    fn integrate(&self, terms: &Terms<T>, time_step: T) -> (T, T) {
+    /// Returns the integrator $I_k$ and command $u_k$ after any inhibition and anti-windup, with
+    /// the command $v_k$ the law asked for.
+    fn integrate(&self, terms: &Terms<T>, time_step: T) -> Step<T> {
         let increment = self.gains.integral * terms.error * time_step;
         let inhibited = match self.state.inhibited {
             Saturation::Upper => increment > T::ZERO,
@@ -956,17 +974,31 @@ impl<T: Real> Pid<T> {
             AntiWindup::Clamping => {
                 let excess = unsaturated - output;
                 let winding_up = self.gains.integral * terms.error * excess > T::ZERO;
-                if winding_up {
-                    let held = self.state.integral;
-                    let held_output = self.saturate(terms.non_integral + held, time_step);
-                    (held, held_output)
+                let integral = if winding_up {
+                    // Integrate only as far as the command reaches the limit, and never back.
+                    let reaching = output - terms.non_integral;
+                    let previous = self.state.integral;
+                    if excess > T::ZERO {
+                        Real::min(Real::max(reaching, previous), integral)
+                    } else {
+                        Real::max(Real::min(reaching, previous), integral)
+                    }
                 } else {
-                    (integral, output)
+                    integral
+                };
+                Step {
+                    integral,
+                    output,
+                    requested: unsaturated,
                 }
             }
             AntiWindup::BackCalculation { tracking_time } => {
                 let bleed = (output - unsaturated) * time_step / (tracking_time + time_step);
-                (integral + bleed, output)
+                Step {
+                    integral: integral + bleed,
+                    output,
+                    requested: unsaturated,
+                }
             }
         }
     }

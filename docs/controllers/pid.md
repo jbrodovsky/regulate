@@ -55,8 +55,9 @@ $$
   afterwards: a limit outside the controller winds the integrator up (the [example](#example) shows
   the difference).
 - **Anti-windup.** When $u_k \ne v_k$ the output is saturated. `AntiWindup::Clamping`, the
-  default, holds $I_k = I_{k-1}$ whenever integrating would push further into the limit,
-  $k_i e_k (v_k - u_k) > 0$. `AntiWindup::BackCalculation { tracking_time }` instead bleeds the
+  default, lets the integrator advance only as far as takes the command to the limit whenever
+  integrating would push further into it, $k_i e_k (v_k - u_k) > 0$, and holds $I_k = I_{k-1}$
+  once the command is there. `AntiWindup::BackCalculation { tracking_time }` instead bleeds the
   integrator toward the saturated output with time constant $T_t$:
 
     $$
