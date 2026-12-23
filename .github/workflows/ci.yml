@@ -89,6 +89,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - run: cargo test -p regulate --features serde
+      - run: cargo test -p regulate --no-default-features
 
   examples:
     name: examples
