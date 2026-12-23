@@ -72,3 +72,9 @@ fn indi_rejects_a_rotated_singular_effectiveness() {
     let controller = Indi::new(singular, limits);
     assert_eq!(controller.map(|_| ()), Err(ControlError::InvalidParameter));
 }
+
+#[test]
+fn a_gram_matrix_that_overflows_is_rejected() {
+    let command = pseudo_inverse(&nalgebra::Matrix1::new(1e200), &nalgebra::Vector1::new(1e200));
+    assert_eq!(command, Err(ControlError::InvalidParameter));
+}

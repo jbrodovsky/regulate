@@ -74,15 +74,18 @@ pub(crate) fn check_finite<T: Real + RealField, const R: usize, const C: usize>(
 pub(crate) fn regular_inverse<T: Real + RealField, const N: usize>(
     matrix: &SMatrix<T, N, N>,
 ) -> Option<SMatrix<T, N, N>> {
+    // A computed matrix can overflow, and its "inverse" can then be finite and wrong.
+    check_finite(matrix).ok()?;
     let inverse = matrix.try_inverse()?;
-    let hundred = (0..100).fold(T::ZERO, |sum, _| sum + T::ONE);
-    let largest_cancellation = T::ONE / (hundred * T::default_epsilon());
-    let cancellation = (inverse.abs() * matrix.abs())
+    let two = T::ONE + T::ONE;
+    let ten = two * two * two + two;
+    let largest_cancellation = T::ONE / (ten * ten * T::default_epsilon());
+    // Compared entry by entry, because a maximum would skip over a NaN.
+    let well_conditioned = (inverse.abs() * matrix.abs())
         .diagonal()
         .iter()
-        .copied()
-        .fold(T::ZERO, Real::max);
-    (check_finite(&inverse).is_ok() && cancellation <= largest_cancellation).then_some(inverse)
+        .all(|&cancellation| cancellation <= largest_cancellation);
+    (check_finite(&inverse).is_ok() && well_conditioned).then_some(inverse)
 }
 
 /// Returns the induced infinity norm $\lVert A \rVert_\infty$, the largest absolute row sum.
