@@ -90,6 +90,7 @@ jobs:
       - run: cargo test --workspace
       - run: cargo test -p regulate --features serde
       - run: cargo test -p regulate --no-default-features
+      - run: cargo test -p regulate --no-default-features --features serde
 
   examples:
     name: examples
