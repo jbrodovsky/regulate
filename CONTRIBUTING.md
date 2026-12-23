@@ -51,7 +51,7 @@ just ci
 | Recipe       | Checks                                                                 |
 | ------------ | ---------------------------------------------------------------------- |
 | `fmt`        | `rustfmt` formatting (fix with `just fmt-fix`)                         |
-| `deny`       | cargo-deny: no copyleft licenses, crates.io sources only ([`deny.toml`](deny.toml)) |
+| `deny`       | cargo-deny: no GPL, LGPL or AGPL, crates.io sources only ([`deny.toml`](deny.toml)) |
 | `clippy`     | clippy across the feature matrix: default, `no_std`, `+alloc`, `+libm` |
 | `test`       | unit tests, property tests and doctests                                |
 | `examples`   | every example runs and stays within the bounds it states               |
