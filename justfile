@@ -12,7 +12,7 @@ default:
     @just --list
 
 # Every CI job, in order.
-ci: fmt clippy test examples coverage rustdoc doc-lint api-audit user-guide bare-metal qemu
+ci: fmt deny clippy test examples coverage rustdoc doc-lint api-audit user-guide bare-metal qemu
 
 # rustfmt: check formatting.
 fmt:
@@ -21,6 +21,16 @@ fmt:
 # Apply formatting (not a CI job; the fix for a failing `fmt`).
 fmt-fix:
     cargo fmt --all
+
+# Rules and reasons are in deny.toml. Needs `cargo install cargo-deny`.
+# dependencies: no copyleft licenses, crates.io sources only, one copy of the shared crates.
+deny:
+    cargo deny --locked check bans licenses sources
+
+# Not in `just ci`: the Audit workflow runs it weekly and when dependencies change.
+# Security advisories, yanked versions and unmaintained direct dependencies.
+audit:
+    cargo deny --locked check advisories
 
 # clippy: the full feature matrix.
 clippy: clippy-default clippy-no-std clippy-no-std-alloc clippy-no-std-libm clippy-serde
