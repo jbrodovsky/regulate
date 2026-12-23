@@ -12,5 +12,5 @@
 | `indi_3x3_update` | INDI, 3 axes and 3 actuators | 203 |
 | `attitude_update` | Geometric attitude tracking on SO(3), with feedforward | 559 |
 | `pose_update` | Pose tracking on SE(3) (position loop around the attitude loop) | 890 |
-| `redistributed_pinv_2x6` | Redistributed pseudo-inverse, 2 axes, 6 actuators, saturating | 1446 |
+| `redistributed_pinv_2x6` | Redistributed pseudo-inverse, 2 axes, 6 actuators, saturating | 1757 |
 | `wls_2x6` | Active-set weighted least squares, same problem | 14064 |
