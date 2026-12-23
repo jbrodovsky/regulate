@@ -1,7 +1,7 @@
 //! Regression tests for <https://github.com/jbrodovsky/regulate/issues/96>.
 #![cfg(any(feature = "std", feature = "libm"))]
 
-use nalgebra::{Complex, Matrix2, Matrix2x3, Matrix3, Matrix3x2, UnitQuaternion, Vector2, Vector3};
+use nalgebra::{Complex, Matrix1, Matrix2, Matrix2x3, Matrix3, Matrix3x2, UnitQuaternion, Vector1, Vector2, Vector3};
 use regulate::allocation::pseudo_inverse;
 use regulate::linear::ackermann_gain;
 use regulate::nonlinear::Indi;
@@ -48,6 +48,10 @@ fn ackermann_rejects_poles_without_their_conjugates() {
         &Vector2::new(0.0, 1.0),
         &[Complex::new(1.0, 0.0), Complex::new(1.0, 1e-4)],
     );
+    assert_eq!(gain, Err(ControlError::InvalidParameter));
+    // The modulus of this pole overflows, so a tolerance taken from it would call the pole real.
+    let huge = [Complex::new(1.7e308, 1.7e308)];
+    let gain = ackermann_gain(&Matrix1::new(0.0_f64), &Vector1::new(1.0), &huge);
     assert_eq!(gain, Err(ControlError::InvalidParameter));
     let pair = [Complex::new(0.5, 0.2), Complex::new(0.5, -0.2)];
     assert!(ackermann_gain(&state, &input, &pair).is_ok());

@@ -1246,7 +1246,8 @@ fn check_conjugate_pairs<T: Real + RealField, const N: usize>(poles: &[Complex<T
     let sixteen = two * two * two * two;
     let mut paired = [false; N];
     for (index, pole) in poles.iter().enumerate() {
-        let tolerance = sixteen * T::default_epsilon() * pole.re.hypot(pole.im);
+        // The larger part, not the modulus: `hypot` overflows for a pole near the largest number.
+        let tolerance = sixteen * T::default_epsilon() * Real::max(Real::abs(pole.re), Real::abs(pole.im));
         if paired.get(index) == Some(&true) || Real::abs(pole.im) <= tolerance {
             continue;
         }
