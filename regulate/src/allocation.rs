@@ -33,7 +33,7 @@
 
 use nalgebra::{Cholesky, RealField, SMatrix, SVector};
 
-use crate::linear::check_finite;
+use crate::linear::{check_finite, regular_inverse};
 use crate::{ControlError, OutputLimits, Real};
 
 /// Upper bound on active-set iterations; each changes the working set by one actuator, so a
@@ -75,13 +75,17 @@ pub fn pseudo_inverse<T: Real + RealField, const N: usize, const M: usize>(
     minimum_norm(effectiveness, virtual_command).ok_or(ControlError::InvalidParameter)
 }
 
-/// Returns $B^\top (B B^\top)^{-1} r$, or `None` if $B B^\top$ is singular.
+/// Returns $B^\top (B B^\top)^{-1} r$, or `None` if $B B^\top$ is singular to working precision,
+/// as it always is with more commands than actuators.
 fn minimum_norm<T: Real + RealField, const N: usize, const M: usize>(
     effectiveness: &SMatrix<T, N, M>,
     residual: &SVector<T, N>,
 ) -> Option<SVector<T, M>> {
+    if N > M {
+        return None;
+    }
     let gram = effectiveness * effectiveness.transpose();
-    let solution = effectiveness.transpose() * gram.try_inverse()? * residual;
+    let solution = effectiveness.transpose() * regular_inverse(&gram)? * residual;
     solution.iter().all(|entry| Real::is_finite(*entry)).then_some(solution)
 }
 

@@ -66,6 +66,28 @@ pub(crate) fn check_finite<T: Real + RealField, const R: usize, const C: usize>(
     }
 }
 
+/// Returns $X^{-1}$, or `None` if $X$ is singular to working precision.
+///
+/// An exactly singular matrix that rounding has touched still has a tiny determinant, and so an
+/// inverse with huge entries that cancel: about $1 / \epsilon$ in $\max_i (\lvert X^{-1} \rvert
+/// \lvert X \rvert)_{ii}$, which does not depend on how the columns of $X$ are scaled.
+pub(crate) fn regular_inverse<T: Real + RealField, const N: usize>(
+    matrix: &SMatrix<T, N, N>,
+) -> Option<SMatrix<T, N, N>> {
+    // A computed matrix can overflow, and its "inverse" can then be finite and wrong.
+    check_finite(matrix).ok()?;
+    let inverse = matrix.try_inverse()?;
+    let two = T::ONE + T::ONE;
+    let ten = two * two * two + two;
+    let largest_cancellation = T::ONE / (ten * ten * T::default_epsilon());
+    // Compared entry by entry, because a maximum would skip over a NaN.
+    let well_conditioned = (inverse.abs() * matrix.abs())
+        .diagonal()
+        .iter()
+        .all(|&cancellation| cancellation <= largest_cancellation);
+    (check_finite(&inverse).is_ok() && well_conditioned).then_some(inverse)
+}
+
 /// Returns the induced infinity norm $\lVert A \rVert_\infty$, the largest absolute row sum.
 fn infinity_norm<T: Real + RealField, const N: usize>(matrix: &SMatrix<T, N, N>) -> T {
     matrix
@@ -1217,38 +1239,52 @@ pub fn ackermann_gain<T: Real + RealField, const N: usize>(
     {
         return Err(ControlError::NonFinite);
     }
-    let polynomial = desired_polynomial(a, poles)?;
+    check_conjugate_pairs(poles)?;
+    let polynomial = desired_polynomial(a, poles);
     let mut last_row = SVector::<T, N>::zeros();
     if let Some(last) = last_row.as_mut_slice().last_mut() {
         *last = T::ONE;
     }
-    let inverse = controllability(a, b)
-        .try_inverse()
-        .ok_or(ControlError::InvalidParameter)?;
+    let inverse = regular_inverse(&controllability(a, b)).ok_or(ControlError::InvalidParameter)?;
     let gain = last_row.transpose() * inverse * polynomial;
     check_finite(&gain).map_err(|_| ControlError::InvalidParameter)?;
     Ok(gain)
 }
 
-/// Returns $\varphi(A) = \prod_i (A - p_i I)$, or [`ControlError::InvalidParameter`] if it is not
-/// real (the poles are not closed under conjugation).
+/// Returns `Ok(())` if every pole that is not real has its own conjugate among the others, to
+/// within rounding of the pole's magnitude.
+fn check_conjugate_pairs<T: Real + RealField, const N: usize>(poles: &[Complex<T>; N]) -> Result<(), ControlError> {
+    let two = T::ONE + T::ONE;
+    let sixteen = two * two * two * two;
+    let mut paired = [false; N];
+    for (index, pole) in poles.iter().enumerate() {
+        // The larger part, not the modulus: `hypot` overflows for a pole near the largest number.
+        let tolerance = sixteen * T::default_epsilon() * Real::max(Real::abs(pole.re), Real::abs(pole.im));
+        if paired.get(index) == Some(&true) || Real::abs(pole.im) <= tolerance {
+            continue;
+        }
+        let (_, partner) = poles
+            .iter()
+            .zip(paired.iter_mut())
+            .skip(index.saturating_add(1))
+            .find(|(other, taken)| !**taken && (other.re - pole.re).hypot(other.im + pole.im) <= tolerance)
+            .ok_or(ControlError::InvalidParameter)?;
+        *partner = true;
+    }
+    Ok(())
+}
+
+/// Returns the real matrix $\varphi(A) = \prod_i (A - p_i I)$, for poles closed under conjugation.
 fn desired_polynomial<T: Real + RealField, const N: usize>(
     a: &SMatrix<T, N, N>,
     poles: &[Complex<T>; N],
-) -> Result<SMatrix<T, N, N>, ControlError> {
+) -> SMatrix<T, N, N> {
     let complex_a: SMatrix<Complex<T>, N, N> = a.map(|entry| Complex::new(entry, T::ZERO));
     let identity = SMatrix::<Complex<T>, N, N>::identity();
     let product = poles
         .iter()
         .fold(identity, |product, pole| product * (complex_a - identity * *pole));
-    let real = product.map(|entry| entry.re);
-    let imaginary = product.map(|entry| entry.im);
-    let tolerance = Real::sqrt(T::default_epsilon()) * Real::max(T::ONE, infinity_norm(&real));
-    if infinity_norm(&imaginary) <= tolerance {
-        Ok(real)
-    } else {
-        Err(ControlError::InvalidParameter)
-    }
+    product.map(|entry| entry.re)
 }
 
 /// Returns the controllability matrix $\begin{bmatrix} B & A B & \cdots & A^{N-1} B \end{bmatrix}$.

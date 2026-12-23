@@ -329,7 +329,7 @@ pub use indi::{Indi, IndiMeasurement};
 mod indi {
     use nalgebra::{RealField, SMatrix, SVector};
 
-    use crate::linear::check_finite;
+    use crate::linear::{check_finite, regular_inverse};
     use crate::{ControlError, Controller, OutputLimits, Real};
 
     /// What an [`Indi`] controller measures each step: plain data.
@@ -417,8 +417,7 @@ mod indi {
         /// ```
         pub fn new(effectiveness: SMatrix<T, N, N>, limits: [OutputLimits<T>; N]) -> Result<Self, ControlError> {
             check_finite(&effectiveness)?;
-            let inverse_effectiveness = effectiveness.try_inverse().ok_or(ControlError::InvalidParameter)?;
-            check_finite(&inverse_effectiveness).map_err(|_| ControlError::InvalidParameter)?;
+            let inverse_effectiveness = regular_inverse(&effectiveness).ok_or(ControlError::InvalidParameter)?;
             Ok(Self {
                 inverse_effectiveness,
                 limits,
