@@ -85,8 +85,11 @@ fn vee<T: Real + RealField>(matrix: &Matrix3<T>) -> Vector3<T> {
 /// of a long chain of products.
 fn check_attitude<T: Real + RealField>(attitude: &UnitQuaternion<T>) -> Result<(), ControlError> {
     check_finite(&attitude.as_ref().coords)?;
-    let drift = Real::abs(attitude.as_ref().coords.norm() - T::ONE);
-    if drift <= Real::sqrt(T::default_epsilon()) {
+    // The squared length of a quaternion drifts from 1 about twice as far as its length does.
+    let drift = Real::abs(attitude.as_ref().coords.norm_squared() - T::ONE);
+    // Compared as squares, `drift <= 2 * sqrt(epsilon)`, which saves a square root on every step.
+    let two = T::ONE + T::ONE;
+    if drift * drift <= two * two * T::default_epsilon() {
         Ok(())
     } else {
         Err(ControlError::InvalidParameter)
