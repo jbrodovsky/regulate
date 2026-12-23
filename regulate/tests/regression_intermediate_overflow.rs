@@ -58,3 +58,23 @@ fn pointing_accepts_very_large_and_very_small_vectors() {
         assert!(reference.is_ok(), "{pointing} {heading}");
     }
 }
+
+#[cfg(any(feature = "std", feature = "libm"))]
+#[test]
+fn a_pointing_vector_longer_than_the_largest_number_is_accepted() {
+    use nalgebra::Vector3;
+    use regulate::geometric::{PointingFrame, VectorDerivatives};
+
+    let frame = PointingFrame::new(Vector3::z(), Vector3::x()).unwrap();
+    let huge = Vector3::repeat(1.5e308_f64);
+    for (pointing, heading) in [
+        (huge, Vector3::x()),
+        (Vector3::z(), Vector3::new(1.5e308, -1.5e308, 1.5e308)),
+    ] {
+        let reference = frame.reference(
+            &VectorDerivatives::constant(pointing),
+            &VectorDerivatives::constant(heading),
+        );
+        assert!(reference.is_ok(), "{pointing} {heading}: {reference:?}");
+    }
+}

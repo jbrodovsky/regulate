@@ -52,7 +52,7 @@ use crate::{ControlError, Real};
 /// steps. $t$ only falls to zero there, where their coefficients have finite limits.
 ///
 /// Rejects time steps at or beyond the Nyquist limit $\omega_0 \Delta t \ge \pi$.
-fn tustin_constant<T: Real>(frequency: T, time_step: T) -> Result<T, ControlError> {
+fn tustin_tangent<T: Real>(frequency: T, time_step: T) -> Result<T, ControlError> {
     if !time_step.is_finite() {
         return Err(ControlError::NonFinite);
     }
@@ -387,7 +387,7 @@ impl<T: Real> LeadLag<T> {
         // Square roots first: the product of the frequencies can overflow or underflow.
         let zero_root = Real::sqrt(self.zero_frequency);
         let pole_root = Real::sqrt(self.pole_frequency);
-        let tangent = tustin_constant(zero_root * pole_root, time_step)?;
+        let tangent = tustin_tangent(zero_root * pole_root, time_step)?;
         // w0 / z and w0 / p, so that c / z = zero_ratio / t.
         let zero_ratio = pole_root / zero_root;
         let pole_ratio = zero_root / pole_root;
@@ -592,7 +592,7 @@ impl<T: Real> Notch<T> {
     /// becomes, divided by $c^2$,
     /// $(1 + 2 \zeta t + t^2) + 2 (t^2 - 1) q + (1 - 2 \zeta t + t^2) q^2$.
     fn compute_coefficients(&self, time_step: T) -> Result<SecondOrder<T>, ControlError> {
-        let tangent = tustin_constant(self.center_frequency, time_step)?;
+        let tangent = tustin_tangent(self.center_frequency, time_step)?;
         let tangent_squared = tangent * tangent;
         let middle = (T::ONE + T::ONE) * (tangent_squared - T::ONE);
         let pole_term = (T::ONE + T::ONE) * self.width * tangent;
@@ -780,7 +780,7 @@ impl<T: Real> LowPass<T> {
 
     /// Computes the prewarped Tustin coefficients for one time step.
     fn compute_coefficients(&self, time_step: T) -> Result<FirstOrder<T>, ControlError> {
-        let tangent = tustin_constant(self.cutoff_frequency, time_step)?;
+        let tangent = tustin_tangent(self.cutoff_frequency, time_step)?;
         let a0 = tangent + T::ONE;
         Ok(FirstOrder {
             b0: tangent / a0,
@@ -978,7 +978,7 @@ impl<T: Real> SecondOrderLowPass<T> {
 
     /// Computes the prewarped Tustin coefficients for one time step (see [`Notch`]'s).
     fn compute_coefficients(&self, time_step: T) -> Result<SecondOrder<T>, ControlError> {
-        let tangent = tustin_constant(self.natural_frequency, time_step)?;
+        let tangent = tustin_tangent(self.natural_frequency, time_step)?;
         let two = T::ONE + T::ONE;
         let tangent_squared = tangent * tangent;
         let damping_term = two * self.damping * tangent;
@@ -1174,7 +1174,7 @@ impl<T: Real> FilteredDerivative<T> {
 
     /// Computes the Tustin coefficients for one time step, with only the pole prewarped.
     fn compute_coefficients(&self, time_step: T) -> Result<FirstOrder<T>, ControlError> {
-        let tangent = tustin_constant(self.cutoff_frequency, time_step)?;
+        let tangent = tustin_tangent(self.cutoff_frequency, time_step)?;
         let a0 = tangent + T::ONE;
         // 2 / (dt (1 + 1 / t)), with t / dt formed first: it tends to w / 2 as dt goes to zero.
         let tangent_rate = if tangent == T::ZERO {
