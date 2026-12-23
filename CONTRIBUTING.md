@@ -35,6 +35,8 @@ For security vulnerabilities, follow [SECURITY.md](SECURITY.md) and don't open a
   it with `just serve`.
 - **[cargo-tarpaulin](https://github.com/xd009642/tarpaulin)** measures coverage
   (`just coverage`): `cargo install cargo-tarpaulin`.
+- **[cargo-deny](https://github.com/EmbarkStudios/cargo-deny)** checks dependency licenses and
+  advisories (`just deny`, `just audit`): `cargo install cargo-deny`.
 
 ## Before you open a pull request
 
@@ -49,6 +51,7 @@ just ci
 | Recipe       | Checks                                                                 |
 | ------------ | ---------------------------------------------------------------------- |
 | `fmt`        | `rustfmt` formatting (fix with `just fmt-fix`)                         |
+| `deny`       | cargo-deny: no copyleft licenses, crates.io sources only ([`deny.toml`](deny.toml)) |
 | `clippy`     | clippy across the feature matrix: default, `no_std`, `+alloc`, `+libm` |
 | `test`       | unit tests, property tests and doctests                                |
 | `examples`   | every example runs and stays within the bounds it states               |
