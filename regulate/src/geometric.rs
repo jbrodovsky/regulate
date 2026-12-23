@@ -552,6 +552,19 @@ fn perpendicular_tolerance<T: Real + RealField>() -> T {
     nalgebra::convert(1e-3)
 }
 
+/// Returns $w$ and its derivatives divided by the largest component of $w$, so that its length
+/// neither overflows nor underflows. Its direction, and that direction's derivatives, are
+/// unchanged. A zero $w$ is returned as it is.
+fn unit_peak<T: Real + RealField>(vector: &VectorDerivatives<T>) -> VectorDerivatives<T> {
+    let peak = vector.value.amax();
+    let peak = if peak == T::ZERO { T::ONE } else { peak };
+    VectorDerivatives {
+        value: vector.value.unscale(peak),
+        rate: vector.rate.unscale(peak),
+        acceleration: vector.acceleration.unscale(peak),
+    }
+}
+
 /// Returns the unit vector $u = w / \lVert w \rVert$ and its first two time derivatives.
 ///
 /// ```math
@@ -560,6 +573,7 @@ fn perpendicular_tolerance<T: Real + RealField>() -> T {
 ///   - u \lVert \dot{u} \rVert^2, \qquad n = \lVert w \rVert
 /// ```
 fn normalized<T: Real + RealField>(vector: &VectorDerivatives<T>) -> Result<VectorDerivatives<T>, ControlError> {
+    let vector = unit_peak(vector);
     let norm = vector.value.norm();
     if !Real::is_finite(norm) {
         return Err(ControlError::NonFinite);
@@ -792,7 +806,9 @@ impl<T: Real + RealField> PointingFrame<T> {
             check_finite(&vector.acceleration)?;
         }
         let third = normalized(pointing)?;
-        let perpendicular = cross(&third, heading);
+        // Only the heading's direction matters, and scaled it cannot overflow the product.
+        let heading = unit_peak(heading);
+        let perpendicular = cross(&third, &heading);
         if perpendicular.value.norm() <= direction_tolerance::<T>() * heading.value.norm() {
             return Err(ControlError::InvalidParameter);
         }

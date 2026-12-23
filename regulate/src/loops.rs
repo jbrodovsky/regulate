@@ -696,7 +696,10 @@ impl<T: Real, V: Interpolate<T> + Copy, const N: usize> Schedule<T, V, N> {
             if let ([lower, upper], [start, end]) = (breakpoint_pair, value_pair)
                 && variable <= *upper
             {
-                let fraction = Real::max(variable - *lower, T::ZERO) / (*upper - *lower);
+                // Halved when the breakpoints are so far apart that their difference overflows.
+                let scale = if (*upper - *lower).is_finite() { T::ONE } else { T::HALF };
+                let (low, high) = (*lower * scale, *upper * scale);
+                let fraction = Real::max(variable * scale - low, T::ZERO) / (high - low);
                 return start.interpolate(end, fraction);
             }
         }
