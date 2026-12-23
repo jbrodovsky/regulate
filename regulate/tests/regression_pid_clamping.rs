@@ -2,7 +2,7 @@
 
 use regulate::limits::{Saturating, Saturation};
 use regulate::pid::{AntiWindup, Gains, Pid};
-use regulate::{Controller, OutputLimits};
+use regulate::{ControlError, Controller, OutputLimits};
 
 #[test]
 fn a_pure_integrator_reaches_a_command_inside_its_limits() {
@@ -46,4 +46,11 @@ fn back_calculation_still_reports_saturation() {
     .unwrap();
     controller.update(&100.0, &0.0, 0.01).unwrap();
     assert_eq!(controller.saturation(), Saturation::Upper);
+}
+
+#[test]
+fn an_overflowing_increment_is_reported_while_clamping() {
+    let limits = OutputLimits::symmetric(1.0).unwrap();
+    let mut controller = Pid::new(Gains::parallel(0.0, 1e200, 0.0).unwrap(), limits);
+    assert_eq!(controller.update(&1e200_f64, &0.0, 1.0), Err(ControlError::NonFinite));
 }

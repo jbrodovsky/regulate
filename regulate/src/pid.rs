@@ -911,6 +911,8 @@ impl<T: Real> Pid<T> {
         let step = self.integrate(&terms, time_step);
         let Step { integral, output, .. } = step;
         check_finite(&[
+            // Clamping can bring an overflowed integrator back into range, but not this.
+            step.requested,
             terms.non_integral + integral,
             integral,
             output,
