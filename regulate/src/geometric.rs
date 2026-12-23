@@ -34,6 +34,10 @@
 //!   multirotor, a gimballed rocket); the vehicle loop itself lives in the `quadrotor_circle`
 //!   example, not in the library.
 //!
+//! The controllers require every attitude to be a unit quaternion, to within $\sqrt{\epsilon}$,
+//! and return [`ControlError::InvalidParameter`] otherwise. Renormalize an attitude you integrate
+//! yourself.
+//!
 //! # Examples
 //!
 //! A half-turn slew of a spacecraft back to its reference attitude:
@@ -74,9 +78,36 @@ fn vee<T: Real + RealField>(matrix: &Matrix3<T>) -> Vector3<T> {
     Vector3::new(matrix.m32, matrix.m13, matrix.m21)
 }
 
-/// Returns `Ok(())` if every coordinate of the quaternion is finite.
+/// Returns `Ok(())` if the quaternion is finite and of unit length, to within $\sqrt{\epsilon}$.
+///
+/// A `UnitQuaternion` can still hold any four numbers, through `new_unchecked` or a loaded file,
+/// and one that is not unit length scales every vector it rotates. The tolerance allows the drift
+/// of a long chain of products.
 fn check_attitude<T: Real + RealField>(attitude: &UnitQuaternion<T>) -> Result<(), ControlError> {
-    check_finite(&attitude.as_ref().coords)
+    check_finite(&attitude.as_ref().coords)?;
+    // The squared length of a quaternion drifts from 1 about twice as far as its length does.
+    let drift = Real::abs(attitude.as_ref().coords.norm_squared() - T::ONE);
+    // Compared as squares, `drift <= 2 * sqrt(epsilon)`, which saves a square root on every step.
+    let two = T::ONE + T::ONE;
+    if drift * drift <= two * two * T::default_epsilon() {
+        Ok(())
+    } else {
+        Err(ControlError::InvalidParameter)
+    }
+}
+
+/// Deserializes an attitude, rejecting one that [`check_attitude`] rejects. `nalgebra` loads the
+/// four numbers as they are.
+#[cfg(feature = "serde")]
+fn deserialize_attitude<'de, T, D>(deserializer: D) -> Result<UnitQuaternion<T>, D::Error>
+where
+    T: Real + RealField,
+    UnitQuaternion<T>: serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    let attitude = <UnitQuaternion<T> as serde::Deserialize>::deserialize(deserializer)?;
+    check_attitude(&attitude).map_err(serde::de::Error::custom)?;
+    Ok(attitude)
 }
 
 /// Returns `Ok(())` if a gain is finite and strictly positive.
@@ -161,6 +192,7 @@ pub fn attitude_error<T: Real + RealField>(reference: &UnitQuaternion<T>, attitu
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AttitudeState<T: Real + RealField> {
     /// The attitude $R$, mapping body-frame vectors to the world frame.
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "deserialize_attitude"))]
     pub attitude: UnitQuaternion<T>,
     /// The angular velocity $\Omega$ in the body frame, in rad/s.
     pub angular_velocity: Vector3<T>,
@@ -187,6 +219,7 @@ pub struct AttitudeState<T: Real + RealField> {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AttitudeReference<T: Real + RealField> {
     /// The reference attitude $R_d$.
+    #[cfg_attr(feature = "serde", serde(deserialize_with = "deserialize_attitude"))]
     pub attitude: UnitQuaternion<T>,
     /// The reference angular velocity $\Omega_d$, in the reference frame, in rad/s.
     pub angular_velocity: Vector3<T>,

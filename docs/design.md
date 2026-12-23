@@ -118,7 +118,8 @@ the two crates are meant to feel like one stack.
 17. **Serialization** (#31, James 2026-12-12): an optional `serde` feature derives `Serialize`
     and `Deserialize` for gains, limits and configuration structs. Types with invariants
     (`OutputLimits`, `pid::Gains`, `loops::Feedforward`) deserialize through their constructors,
-    so an invalid file is an error, not an invalid value. Controllers themselves (internal state)
+    so an invalid file is an error, not an invalid value. `geometric::AttitudeState` and
+    `AttitudeReference` likewise reject a quaternion that is not unit length. Controllers themselves (internal state)
     are not serializable yet.
 18. **`Controller` trait frozen** (#30, James 2026-12-14): the trait of decision 8 is the 1.0
     trait. After PID, LQR, LQI, sliding mode, INDI and geometric control it needs no change, so
