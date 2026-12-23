@@ -34,13 +34,13 @@
 //!   multirotor, a gimballed rocket); the vehicle loop itself lives in the `quadrotor_circle`
 //!   example, not in the library.
 //!
-//! # Examples
-//!
-//! A half-turn slew of a spacecraft back to its reference attitude:
-//!
 //! The controllers require every attitude to be a unit quaternion, to within $\sqrt{\epsilon}$,
 //! and return [`ControlError::InvalidParameter`] otherwise. Renormalize an attitude you integrate
 //! yourself.
+//!
+//! # Examples
+//!
+//! A half-turn slew of a spacecraft back to its reference attitude:
 //!
 //! ```
 //! use nalgebra::{Matrix3, UnitQuaternion, Vector3};

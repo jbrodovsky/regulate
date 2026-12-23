@@ -145,6 +145,8 @@ fn an_attitude_that_is_not_unit_length_is_rejected() {
             r#"{{"attitude":{quaternion},"angular_velocity":[0.0,0.0,0.0],"angular_acceleration":[0.0,0.0,0.0]}}"#
         );
         assert!(serde_json::from_str::<AttitudeReference<f64>>(&reference).is_err());
+        let pose = format!(r#"{{"position":[0.0,0.0,0.0],"velocity":[0.0,0.0,0.0],"attitude":{state}}}"#);
+        assert!(serde_json::from_str::<regulate::geometric::PoseState<f64>>(&pose).is_err());
     }
     let level = r#"{"attitude":[0.0,0.0,0.0,1.0],"angular_velocity":[0.0,0.0,0.0]}"#;
     assert!(serde_json::from_str::<AttitudeState<f64>>(level).is_ok());
