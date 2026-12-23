@@ -1698,7 +1698,9 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T,
     /// would push it further past its limit. With $k_j$ the rows of $K_z$:
     ///
     /// - If the rows of the channels that are not held span every output, $e$ is integrated whole:
-    ///   those channels can follow it alone.
+    ///   the integrator can still move those channels in any direction. This looks only at $K_z$.
+    ///   If the plant's free inputs cannot move the output along $e$, the error does not decay and
+    ///   the integrator keeps winding up against the held channel.
     /// - Otherwise the components of $e$ along the rows of the held channels are removed, so that
     ///   no held channel moves.
     fn integrable_error(&self, excess: &SVector<T, M>, output_error: SVector<T, P>) -> SVector<T, P> {
@@ -2360,6 +2362,31 @@ mod tests {
         let change = -(controller.integral_gain * error);
         assert!(change.x.abs() < 1e-12, "{change}");
         assert!(change.y > 0.0, "{change}");
+    }
+
+    #[test]
+    fn lqi_integrates_the_whole_error_while_a_free_channel_covers_the_output() {
+        let plant = DiscreteStateSpace::new(
+            Matrix1::new(0.9),
+            Matrix1x2::new(0.1, 0.05),
+            Matrix1::new(1.0),
+            Matrix1x2::new(0.0, 0.0),
+            0.1,
+        )
+        .unwrap();
+        let limits = [OutputLimits::symmetric(1.0).unwrap(); 2];
+        let mut controller = Lqi::new(
+            &plant,
+            &Matrix1::new(1.0),
+            &Matrix1::new(0.1),
+            &Matrix2::identity(),
+            limits,
+        )
+        .unwrap();
+        controller.integral_gain = Vector2::new(-1.0, -0.5);
+        // Channel 0 is past its upper limit and e would push it further, but channel 1 is free.
+        let error = controller.integrable_error(&Vector2::new(10.0, 0.0), Vector1::new(1.0));
+        assert!((error.x - 1.0).abs() < 1e-12, "{error}");
     }
 
     #[test]

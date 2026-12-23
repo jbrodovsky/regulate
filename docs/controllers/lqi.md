@@ -26,15 +26,15 @@ $z = 1$, which also needs at least as many inputs as tracked outputs, $M \ge P$.
 [`linear::Lqi`](https://docs.rs/regulate/latest/regulate/linear/struct.Lqi.html) adds the integrator of the output error, $z_{k+1} = z_k + (y_r - C x_k)$, designs
 LQR on the augmented state $[x; z]$, and runs $u = \operatorname{sat}(-K_x x - K_z z)$.
 
-Anti-windup is conditional integration, as in `Pid`. With $v$ the command before saturation and
-$e = y_r - C x$, integrating the error would move the command by $\Delta v = -K_z e$. A channel
-$j$ is held when it is at a limit and that would push it further past it,
-$(v_j - u_j) \Delta v_j > 0$. If the rows of $K_z$ for the other channels span every output,
-those channels can follow the error alone and it is integrated whole. Otherwise its components
-along the held rows are removed, so that no held channel moves. So it keeps working through the
-inputs that are still free when only some saturate, it
-unwinds as soon as the error turns, and the loop always comes back from a setpoint the plant
-could not reach.
+Anti-windup is conditional integration, as in `Pid`. With $v$ the command before saturation and $e =
+y_r - C x$, integrating the error would move the command by $\Delta v = -K_z e$. A channel $j$ is
+held when it is at a limit and that would push it further past it, $(v_j - u_j) \Delta v_j > 0$. If
+the rows of $K_z$ for the other channels span every output, the error is integrated whole. That test
+looks only at $K_z$: if the plant's free inputs cannot move the output along the error, the
+integrator still winds up against the held channel. Otherwise its components along the held rows are
+removed, so that no held channel moves. So it keeps working through the inputs that are still free
+when only some saturate, it unwinds as soon as the error turns, and the loop always comes back from
+a setpoint the plant could not reach.
 
 `Lqi::new(plant, Q_x, Q_z, R, limits)` takes the state weight $Q_x$ ($N \times N$) and the
 integrator weight $Q_z$ ($P \times P$) separately, so the cost is
