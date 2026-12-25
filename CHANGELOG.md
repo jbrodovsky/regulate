@@ -8,8 +8,31 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `pid::AntiWindup` and `metrics::StepMetrics` are `#[non_exhaustive]`, so that a new
+  scheme or metric won't be a breaking change. A `match` on `AntiWindup` needs a wildcard arm, and
+  `StepMetrics` can no longer be built with a struct literal.
+- **Breaking:** the `mpc` module, which was empty, is removed until there is an implementation.
+- `SecondOrderLowPass` and `Notch` have a new internal form (see #111 below), so their outputs differ
+  from 0.7 by rounding at a fixed time step, and are more accurate under a varying one.
+
+### Added
+
+- `loops::HeadingLoop`, from a heading to a turn rate: the short way round, at a limited rate. The
+  `heading_and_speed` example steers a boat with it (#109).
+- `limits()` on `StateFeedback`, `Lqi`, `SlidingMode` and `Indi`.
+- `reset_to` on `LeadLag` and `Notch`.
+
 ### Fixed
 
+- `Pid` with back-calculation holds its integrator when the integral gain is zero, instead of settling
+  at the wrong value after it has saturated (#110).
+- `SecondOrderLowPass` and `Notch` keep their DC gain in `f32` at high sample rates (#111).
+- `redistributed_pseudo_inverse` returns `InvalidParameter` for a rank-deficient effectiveness instead of
+  zero commands (#112).
+- `solve_dare`, `lqr_gain` and `Lqi` no longer give wrong gains for small weights, or for states whose
+  weights differ a lot, and small asymmetric matrices are rejected (#113).
 - `Pid`'s clamping anti-windup integrates up to the limit instead of stalling below it or freezing
   under a rate limit, and `saturation()` reports what the law asked for (#92).
 - `StateFeedback` and `SlidingMode` return `NonFinite` instead of clamping a NaN (#93).
