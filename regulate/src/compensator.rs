@@ -18,8 +18,9 @@
 //!
 //! Like every block in this crate they take the time step on each update. The coefficients are
 //! recomputed only when the time step differs from the previous call, so a steady loop rate
-//! costs no transcendental functions after the first update. The state holds past inputs and
-//! outputs (direct form I), which stay meaningful when the coefficients change.
+//! costs no transcendental functions after the first update. The state holds past signals, which
+//! stay meaningful when the coefficients change: the last input and output of a first-order
+//! filter, and the outputs of the two integrators of a second-order one.
 //!
 //! The prewarp needs $\tan$, so this module needs the `std` or `libm` feature.
 //!
@@ -135,27 +136,81 @@ impl<T: Real> FirstOrderMemory<T> {
     }
 }
 
-/// Second-order discrete coefficients, normalized so $a_0 = 1$.
+/// The coefficients of a [`SecondOrderMemory`] for one time step.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 struct SecondOrder<T> {
-    b0: T,
-    b1: T,
-    b2: T,
-    a1: T,
-    a2: T,
+    /// $t = \tan(\omega \Delta t / 2)$, the gain of each integrator.
+    tangent: T,
+    /// $t + 2 \zeta$, how much of the band-pass signal is fed back.
+    feedback: T,
+    /// $1 + 2 \zeta t + t^2$.
+    divisor: T,
 }
 
-/// The memory of a second-order filter in direct form I, with its coefficients cached.
+/// What the signals inside a [`SecondOrderMemory`] are scaled by: $2^{-10}$.
+///
+/// They can be larger than the input and the output. For instance, the high-pass signal is twice the
+/// input when that jumps from one end of its range to the other, and a small damping lets all three
+/// resonate. The scale keeps them from overflowing up to a gain of about 1000, and as a power of two it
+/// costs no accuracy unless the input is within that factor of the smallest normal number.
+fn headroom<T: Real>() -> T {
+    let quarter = T::HALF * T::HALF;
+    let sixteenth = quarter * quarter;
+    sixteenth * sixteenth * quarter
+}
+
+/// The three signals that a second-order filter splits its input into.
+///
+/// Over the denominator $s^2 + 2 \zeta \omega s + \omega^2$, their numerators are $s^2$,
+/// $\omega s$ and $\omega^2$. The input is $x = h + 2 \zeta b + l$.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Bands<T> {
+    /// The high-pass signal $h$.
+    high: T,
+    /// The band-pass signal $b = \omega \int h \, dt$.
+    band: T,
+    /// The low-pass signal $l = \omega \int b \, dt$.
+    low: T,
+}
+
+impl<T: Real> Bands<T> {
+    /// Returns the signals at rest under a constant input.
+    const fn settled_at(value: T) -> Self {
+        Self {
+            high: T::ZERO,
+            band: T::ZERO,
+            low: value,
+        }
+    }
+
+    /// Returns `true` if every signal is finite.
+    fn is_finite(&self) -> bool {
+        self.high.is_finite() && self.band.is_finite() && self.low.is_finite()
+    }
+}
+
+/// The memory of a second-order filter in state-variable form, with its coefficients cached.
+///
+/// Two integrators in a row, both with the trapezoidal rule, which is the Tustin transform:
 ///
 /// ```math
-/// y_k = b_0 x_k + b_1 x_{k-1} + b_2 x_{k-2} - a_1 y_{k-1} - a_2 y_{k-2}
+/// \begin{aligned}
+/// b_k &= b_{k-1} + t (h_{k-1} + h_k) \\
+/// l_k &= l_{k-1} + t (b_{k-1} + b_k) \\
+/// h_k &= x_k - 2 \zeta b_k - l_k
+/// \end{aligned}
 /// ```
+///
+/// A direct form has the same transfer function, but its gain at DC is a ratio of sums that nearly
+/// cancel when $t$ is small. In `f32` those sums are all rounding error at a few thousand samples
+/// per period. Here an input that stays constant is a rest point whatever the rounding of $t$. The
+/// error left in `f32` after a step is about $10^{-8}$ times the samples per period.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct SecondOrderMemory<T: Real> {
     /// The time step the coefficients were computed for, and the coefficients.
     coefficients: Option<(T, SecondOrder<T>)>,
-    previous_inputs: [T; 2],
-    previous_outputs: [T; 2],
+    /// The signals after the last step, scaled by [`headroom`].
+    previous: Bands<T>,
 }
 
 impl<T: Real> SecondOrderMemory<T> {
@@ -163,17 +218,18 @@ impl<T: Real> SecondOrderMemory<T> {
     const fn new() -> Self {
         Self {
             coefficients: None,
-            previous_inputs: [T::ZERO; 2],
-            previous_outputs: [T::ZERO; 2],
+            previous: Bands::settled_at(T::ZERO),
         }
     }
 
-    /// Filters one sample, computing the coefficients only if the time step has changed.
+    /// Filters one sample, computing the coefficients only if the time step has changed. `output`
+    /// mixes the filter's output from its signals, and must be linear in them.
     fn update(
         &mut self,
         input: T,
         time_step: T,
         compute: impl FnOnce(T) -> Result<SecondOrder<T>, ControlError>,
+        output: impl FnOnce(&Bands<T>) -> T,
     ) -> Result<T, ControlError> {
         if !input.is_finite() {
             return Err(ControlError::NonFinite);
@@ -182,25 +238,55 @@ impl<T: Real> SecondOrderMemory<T> {
             Some((cached_step, coefficients)) if cached_step == time_step => coefficients,
             _ => compute(time_step)?,
         };
-        let [input_1, input_2] = self.previous_inputs;
-        let [output_1, output_2] = self.previous_outputs;
-        let output = coefficients.b0 * input + coefficients.b1 * input_1 + coefficients.b2 * input_2
-            - coefficients.a1 * output_1
-            - coefficients.a2 * output_2;
-        if !output.is_finite() {
+        let bands = self.advance(input * headroom(), &coefficients);
+        let output = output(&bands) / headroom();
+        if !output.is_finite() || !bands.is_finite() {
             return Err(ControlError::NonFinite);
         }
         self.coefficients = Some((time_step, coefficients));
-        self.previous_inputs = [input, input_1];
-        self.previous_outputs = [output, output_1];
+        self.previous = bands;
         Ok(output)
     }
 
-    /// Sets every past input and output to one value: at rest there, for a unit DC gain.
-    const fn settle_at(&mut self, value: T) {
-        self.previous_inputs = [value; 2];
-        self.previous_outputs = [value; 2];
+    /// Returns the signals after one step, with the two integrators solved for $h_k$. The input and
+    /// the signals are scaled by [`headroom`].
+    fn advance(&self, input: T, coefficients: &SecondOrder<T>) -> Bands<T> {
+        let SecondOrder {
+            tangent,
+            feedback,
+            divisor,
+        } = *coefficients;
+        let Bands { high, band, low } = self.previous;
+        // What each integrator reaches from the past alone.
+        let band_from_past = band + tangent * high;
+        let low_from_past = low + tangent * band;
+        let high = (input - feedback * band_from_past - low_from_past) / divisor;
+        let band = band_from_past + tangent * high;
+        let low = low_from_past + tangent * band;
+        Bands { high, band, low }
     }
+
+    /// Returns the filter to zero.
+    const fn clear(&mut self) {
+        self.previous = Bands::settled_at(T::ZERO);
+    }
+
+    /// Settles the filter at a constant input.
+    fn settle_at(&mut self, value: T) {
+        self.previous = Bands::settled_at(value * headroom());
+    }
+}
+
+/// Computes the coefficients of a [`SecondOrderMemory`] with frequency $\omega$ and damping
+/// $\zeta$, prewarped at $\omega$.
+fn second_order_coefficients<T: Real>(frequency: T, damping: T, time_step: T) -> Result<SecondOrder<T>, ControlError> {
+    let tangent = tustin_tangent(frequency, time_step)?;
+    let feedback = tangent + (T::ONE + T::ONE) * damping;
+    Ok(SecondOrder {
+        tangent,
+        feedback,
+        divisor: T::ONE + tangent * feedback,
+    })
 }
 
 /// A lead-lag compensator $C(s) = k \frac{s/\omega_z + 1}{s/\omega_p + 1}$.
@@ -600,9 +686,14 @@ impl<T: Real> Notch<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub fn update(&mut self, input: T, time_step: T) -> Result<T, ControlError> {
-        let parameters = *self;
-        self.memory
-            .update(input, time_step, |step| parameters.compute_coefficients(step))
+        let (frequency, width) = (self.center_frequency, self.width);
+        let band_gain = (T::ONE + T::ONE) * width * self.depth;
+        self.memory.update(
+            input,
+            time_step,
+            |step| second_order_coefficients(frequency, width, step),
+            |bands| bands.high + band_gain * bands.band + bands.low,
+        )
     }
 
     /// Starts the notch as if its input had been constant for a long time.
@@ -656,28 +747,7 @@ impl<T: Real> Notch<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub const fn reset(&mut self) {
-        self.memory.settle_at(T::ZERO);
-    }
-
-    /// Computes the prewarped Tustin coefficients for one time step.
-    ///
-    /// With $q = z^{-1}$ and $t = \omega / c$, each quadratic $s^2 + 2 \zeta \omega s + \omega^2$
-    /// becomes, divided by $c^2$,
-    /// $(1 + 2 \zeta t + t^2) + 2 (t^2 - 1) q + (1 - 2 \zeta t + t^2) q^2$.
-    fn compute_coefficients(&self, time_step: T) -> Result<SecondOrder<T>, ControlError> {
-        let tangent = tustin_tangent(self.center_frequency, time_step)?;
-        let tangent_squared = tangent * tangent;
-        let middle = (T::ONE + T::ONE) * (tangent_squared - T::ONE);
-        let pole_term = (T::ONE + T::ONE) * self.width * tangent;
-        let zero_term = self.depth * pole_term;
-        let a0 = T::ONE + pole_term + tangent_squared;
-        Ok(SecondOrder {
-            b0: (T::ONE + zero_term + tangent_squared) / a0,
-            b1: middle / a0,
-            b2: (T::ONE - zero_term + tangent_squared) / a0,
-            a1: middle / a0,
-            a2: (T::ONE - pole_term + tangent_squared) / a0,
-        })
+        self.memory.clear();
     }
 }
 
@@ -991,9 +1061,13 @@ impl<T: Real> SecondOrderLowPass<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub fn update(&mut self, input: T, time_step: T) -> Result<T, ControlError> {
-        let parameters = *self;
-        self.memory
-            .update(input, time_step, |step| parameters.compute_coefficients(step))
+        let (frequency, damping) = (self.natural_frequency, self.damping);
+        self.memory.update(
+            input,
+            time_step,
+            |step| second_order_coefficients(frequency, damping, step),
+            |bands| bands.low,
+        )
     }
 
     /// Starts the filter as if its input had been constant for a long time.
@@ -1046,23 +1120,7 @@ impl<T: Real> SecondOrderLowPass<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub const fn reset(&mut self) {
-        self.memory.settle_at(T::ZERO);
-    }
-
-    /// Computes the prewarped Tustin coefficients for one time step (see [`Notch`]'s).
-    fn compute_coefficients(&self, time_step: T) -> Result<SecondOrder<T>, ControlError> {
-        let tangent = tustin_tangent(self.natural_frequency, time_step)?;
-        let two = T::ONE + T::ONE;
-        let tangent_squared = tangent * tangent;
-        let damping_term = two * self.damping * tangent;
-        let a0 = T::ONE + damping_term + tangent_squared;
-        Ok(SecondOrder {
-            b0: tangent_squared / a0,
-            b1: two * tangent_squared / a0,
-            b2: tangent_squared / a0,
-            a1: two * (tangent_squared - T::ONE) / a0,
-            a2: (T::ONE - damping_term + tangent_squared) / a0,
-        })
+        self.memory.clear();
     }
 }
 
