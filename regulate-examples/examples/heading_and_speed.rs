@@ -215,13 +215,15 @@ fn propeller_and_rudder() -> Result<Vec<Sample>, ControlError> {
     )
 }
 
-/// The first time after `start` from which the heading stays within `band` degrees of -60°.
-fn settling_time(samples: &[Sample], start: f64, band: f64) -> f64 {
+/// The time from `start` to the first sample from which the heading stays within `band` degrees of -60°
+/// until the run ends, or `None` if the run ends outside the band.
+fn settling_time(samples: &[Sample], start: f64, band: f64) -> Option<f64> {
     samples
         .iter()
-        .filter(|sample| sample.time >= start && (sample.heading.to_degrees() - 300.0).abs() > band)
-        .fold(start, |_, sample| sample.time)
-        - start
+        .rev()
+        .take_while(|sample| sample.time >= start && (sample.heading.to_degrees() - 300.0).abs() <= band)
+        .last()
+        .map(|settled| settled.time - start)
 }
 
 /// The smallest and largest value of a run over a stretch of time.
@@ -253,15 +255,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     println!(
         "{:<32} {:>16} {:>16} {:>18}",
-        "wide turn", "within 5 deg", "lowest speed", "lowest after 95 s"
+        "wide turn at 40 s", "within 5 deg", "lowest 41-75 s", "lowest 95-120 s"
     );
     for (label, samples) in runs {
         let (slowest, _) = range(samples, (41.0, 75.0), |sample| sample.speed);
         let (undershoot, _) = range(samples, (95.0, 120.0), |sample| sample.speed);
-        println!(
-            "{label:<32} {:>14.1} s {slowest:>12.2} m/s {undershoot:>14.2} m/s",
-            settling_time(samples, 40.0, 5.0)
-        );
+        let settled = settling_time(samples, 40.0, 5.0).map_or("never".into(), |time| format!("{time:.2} s"));
+        println!("{label:<32} {settled:>16} {slowest:>12.2} m/s {undershoot:>14.2} m/s");
     }
 
     let degrees = |sample: &Sample| sample.heading.to_degrees();
@@ -332,8 +332,11 @@ fn main() -> Result<(), Box<dyn Error>> {
             &format!("{label}: no windup from the speed it can't reach"),
         )?;
     }
-    check(
-        settling_time(&turning_first, 40.0, 5.0) < settling_time(&speed_first, 40.0, 5.0),
-        "turning first should turn faster",
-    )
+    let (Some(turning), Some(speed)) = (
+        settling_time(&turning_first, 40.0, 5.0),
+        settling_time(&speed_first, 40.0, 5.0),
+    ) else {
+        return Err("a boat never settles after the wide turn".into());
+    };
+    check(turning < speed, "turning first should turn faster")
 }

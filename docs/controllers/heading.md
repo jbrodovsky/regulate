@@ -86,10 +86,10 @@ With a rudder, whose effect depends on the water that flows past it:
 
 - **At 20 s** the heading setpoint goes from 170° to -170°, drawn as 190°. All three turn 20° to the right.
 - **At 40 s** a turn of 110° and a higher speed are asked for at once, which is more than two propellers
-  can give. With turning first, the boat is within 5° after 10.9 s, and is slow to pick up speed. With speed first
-  it takes 22.1 s to turn, and picks up speed as fast as the boat with a rudder.
+  can give. With turning first, the boat is within 5° after 10.95 s, and is slow to pick up speed. With speed first
+  it takes 22.15 s to turn, and picks up speed as fast as the boat with a rudder.
 - **The rudder** doesn't compete with the propeller, so that boat needs no priority: it has turned after
-  7.6 s.
+  7.65 s.
 - **At 75 s** 5 m/s are asked for, and full thrust gives 3.2 m/s. When 1.5 m/s are asked for 20 s later, the
   boat slows down at once. It drops to 1.38 m/s for a moment, because the feedforward knows only 80% of the drag
   and the integral has to let go of the rest.
