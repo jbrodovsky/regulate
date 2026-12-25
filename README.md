@@ -150,6 +150,7 @@ Controllers arrive in three tiers. Tier 1 is what most embedded loops need; tier
 | ---------------- | ----------------------------------------------------------------------------------------- |
 | PID              | Parallel and ideal forms, anti-windup (clamping, back-calculation), filtered derivative on measurement, output and rate limits, bumpless transfer |
 | Cascaded loops   | Outer output drives inner setpoint, with inner saturation propagated outward to stop windup |
+| Heading loop     | Turns the short way round, across ±180° too, at a limited turn rate |
 | Feedforward      | Model-based $u_{\text{ff}}(r, \dot{r})$ added to any feedback law                         |
 | Gain scheduling  | Interpolated controller parameters over a scheduling variable (airspeed, altitude, load)  |
 
