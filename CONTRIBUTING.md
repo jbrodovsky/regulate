@@ -133,6 +133,36 @@ what its equation says, following the README's
   change.
 - Fill in the checklist in the pull request template.
 
+## Versioning
+
+`regulate` follows [Semantic Versioning](https://semver.org/), with the same rules as
+[`estimate`](https://github.com/jbrodovsky/estimate/blob/main/CONTRIBUTING.md#versioning).
+
+nalgebra is part of the public API: gains, states and models are its types, and `regulate` re-exports the
+crate. Moving to a semver-incompatible release of nalgebra is therefore a breaking change for `regulate`.
+Both are 0.x, and `regulate` stays 0.x at least until nalgebra is not
+([design.md, decision 16](docs/design.md)).
+
+CI runs [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) on every pull request against
+its base branch. It only reports: look at it to see whether a change is breaking.
+
+### What a release may change
+
+A patch release (0.x.**y**) never breaks code that compiles, and only fixes bugs or adds things. A minor
+release (0.**x**.0) may break it. Every such change is listed in the changelog under **Breaking**, with what to
+write instead. A change that is only a nicer name isn't worth a break on its own.
+
+These can change in any release, so don't depend on them:
+
+- **Last digits.** Results stay the same within rounding, not bit for bit. The same build on the same target
+  does give the same bits for the same input.
+- **Which error.** An input that fails may fail with a more fitting `ControlError`. New variants may appear, as in
+  every enum marked `#[non_exhaustive]`.
+- **`Debug` output** and the text of error messages.
+- **Size and speed** of a controller.
+
+Raising the minimum Rust version takes a minor release.
+
 ## Releasing
 
 The [`Publish`](.github/workflows/publish.yml) workflow uploads `regulate` to crates.io. Nothing is
