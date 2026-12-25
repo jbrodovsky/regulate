@@ -1512,6 +1512,15 @@ mod tests {
     }
 
     #[test]
+    fn a_notch_reset_to_a_value_stays_there_at_a_high_sample_rate() {
+        let mut notch = Notch::new(core::f32::consts::TAU, 0.5, 0.0).unwrap();
+        notch.reset_to(3.3).unwrap();
+        for _ in 0..200_000 {
+            assert_eq!(notch.update(3.3, 0.0001), Ok(3.3));
+        }
+    }
+
+    #[test]
     fn compensators_reset_to_a_value_stay_there() {
         let mut lag = LeadLag::new(4.0_f64, 20.0, 2.0).unwrap();
         let mut notch = Notch::new(30.0_f64, 0.5, 0.1).unwrap();
