@@ -79,3 +79,42 @@ fn a_jittery_loop_rate_does_not_disturb_the_output() {
     let error = error_under_jitter().unwrap();
     assert!(error < 1e-3, "{error}");
 }
+
+/// Steps a filter from one end of the range of its inputs to the other and back.
+fn swing_across_the_range(
+    mut update: impl FnMut(f32) -> Result<f32, ControlError>,
+    samples: u32,
+) -> Result<(), ControlError> {
+    for input in [f32::MAX, -f32::MAX, f32::MAX] {
+        for _ in 0..samples {
+            update(input)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_largest_inputs_do_not_overflow_inside_the_filters() {
+    let time_step = 0.01;
+    let mut low_pass = SecondOrderLowPass::new(1.0_f32, 1.0).unwrap();
+    let first = low_pass.update(f32::MAX, time_step).unwrap();
+    let second = low_pass.update(-f32::MAX, time_step).unwrap();
+    assert!((first / 8.42e33 - 1.0).abs() < 1e-2, "{first}");
+    assert!((second / 2.51e34 - 1.0).abs() < 1e-2, "{second}");
+
+    // Swinging every sample, and after the filter has all but settled at an end.
+    for samples in [1, 700] {
+        let mut low_pass = SecondOrderLowPass::new(1.0_f32, 1.5).unwrap();
+        assert_eq!(
+            swing_across_the_range(|input| low_pass.update(input, time_step), samples),
+            Ok(())
+        );
+    }
+}
+
+#[test]
+fn a_notch_does_not_overflow_when_a_large_input_changes_sign() {
+    let mut notch = Notch::new(1.0_f32, 1.0, 0.0).unwrap();
+    let swing = swing_across_the_range(|input| notch.update(0.9 * input, 0.01), 700);
+    assert_eq!(swing, Ok(()));
+}

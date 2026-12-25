@@ -147,6 +147,18 @@ struct SecondOrder<T> {
     divisor: T,
 }
 
+/// What the signals inside a [`SecondOrderMemory`] are scaled by: $2^{-10}$.
+///
+/// They can be larger than the input and the output. For instance, the high-pass signal is twice the
+/// input when that jumps from one end of its range to the other, and a small damping lets all three
+/// resonate. The scale keeps them from overflowing up to a gain of about 1000, and as a power of two it
+/// costs no accuracy unless the input is within that factor of the smallest normal number.
+fn headroom<T: Real>() -> T {
+    let quarter = T::HALF * T::HALF;
+    let sixteenth = quarter * quarter;
+    sixteenth * sixteenth * quarter
+}
+
 /// The three signals that a second-order filter splits its input into.
 ///
 /// Over the denominator $s^2 + 2 \zeta \omega s + \omega^2$, their numerators are $s^2$,
@@ -197,6 +209,7 @@ impl<T: Real> Bands<T> {
 struct SecondOrderMemory<T: Real> {
     /// The time step the coefficients were computed for, and the coefficients.
     coefficients: Option<(T, SecondOrder<T>)>,
+    /// The signals after the last step, scaled by [`headroom`].
     previous: Bands<T>,
 }
 
@@ -210,7 +223,7 @@ impl<T: Real> SecondOrderMemory<T> {
     }
 
     /// Filters one sample, computing the coefficients only if the time step has changed. `output`
-    /// mixes the filter's output from its signals.
+    /// mixes the filter's output from its signals, and must be linear in them.
     fn update(
         &mut self,
         input: T,
@@ -225,8 +238,8 @@ impl<T: Real> SecondOrderMemory<T> {
             Some((cached_step, coefficients)) if cached_step == time_step => coefficients,
             _ => compute(time_step)?,
         };
-        let bands = self.advance(input, &coefficients);
-        let output = output(&bands);
+        let bands = self.advance(input * headroom(), &coefficients);
+        let output = output(&bands) / headroom();
         if !output.is_finite() || !bands.is_finite() {
             return Err(ControlError::NonFinite);
         }
@@ -235,7 +248,8 @@ impl<T: Real> SecondOrderMemory<T> {
         Ok(output)
     }
 
-    /// Returns the signals after one step, with the two integrators solved for $h_k$.
+    /// Returns the signals after one step, with the two integrators solved for $h_k$. The input and
+    /// the signals are scaled by [`headroom`].
     fn advance(&self, input: T, coefficients: &SecondOrder<T>) -> Bands<T> {
         let SecondOrder {
             tangent,
@@ -252,9 +266,14 @@ impl<T: Real> SecondOrderMemory<T> {
         Bands { high, band, low }
     }
 
+    /// Returns the filter to zero.
+    const fn clear(&mut self) {
+        self.previous = Bands::settled_at(T::ZERO);
+    }
+
     /// Settles the filter at a constant input.
-    const fn settle_at(&mut self, value: T) {
-        self.previous = Bands::settled_at(value);
+    fn settle_at(&mut self, value: T) {
+        self.previous = Bands::settled_at(value * headroom());
     }
 }
 
@@ -655,7 +674,7 @@ impl<T: Real> Notch<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub const fn reset(&mut self) {
-        self.memory.settle_at(T::ZERO);
+        self.memory.clear();
     }
 }
 
@@ -1028,7 +1047,7 @@ impl<T: Real> SecondOrderLowPass<T> {
     /// # Ok::<(), ControlError>(())
     /// ```
     pub const fn reset(&mut self) {
-        self.memory.settle_at(T::ZERO);
+        self.memory.clear();
     }
 }
 

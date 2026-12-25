@@ -3,7 +3,7 @@
 | `pid_update` | PID with derivative filter, rate limit and back-calculation | 200 |
 | `lead_lag_update` | Lead-lag at a fixed step (cached coefficients) | 69 |
 | `low_pass_update` | First-order low-pass (cached coefficients) | 36 |
-| `second_order_low_pass_update` | Second-order low-pass (cached coefficients) | 79 |
+| `second_order_low_pass_update` | Second-order low-pass (cached coefficients) | 90 |
 | `filtered_derivative_update` | Filtered derivative (cached coefficients) | 36 |
 | `rate_limiter_update` | Rate limiter, while ramping | 39 |
 | `state_feedback_4x2_update` | Saturated LQR state feedback, 4 states, 2 inputs | 163 |
