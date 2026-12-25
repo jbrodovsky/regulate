@@ -24,6 +24,7 @@ use regulate::geometric::{
 };
 use regulate::limits::RateLimiter;
 use regulate::linear::{DiscreteStateSpace, StateFeedback, lqr_gain};
+use regulate::loops::HeadingLoop;
 use regulate::nonlinear::{Indi, IndiMeasurement, PhaseState, SlidingMode, SlidingModeConfig};
 use regulate::pid::{AntiWindup, Gains, Pid};
 use regulate::{ControlError, Controller, OutputLimits};
@@ -89,6 +90,7 @@ fn repeat(mut update: impl FnMut() -> Result<(), ControlError>) -> Result<(), Co
 /// their values into the code.
 fn run(meter: &mut impl Meter) -> Result<(), Failure> {
     pid(meter)?;
+    heading(meter)?;
     filters(meter)?;
     state_feedback(meter)?;
     nonlinear(meter)?;
@@ -114,6 +116,15 @@ fn pid(meter: &mut impl Meter) -> Result<(), Failure> {
             Ok(())
         },
     )
+}
+
+/// A heading loop, with an error that has to be wrapped.
+fn heading(meter: &mut impl Meter) -> Result<(), Failure> {
+    let mut controller = black_box(HeadingLoop::new(0.5_f32, OutputLimits::symmetric(0.3)?)?);
+    meter.measure("heading_loop_update", "Heading loop, across ±180°", || {
+        black_box(controller.update(black_box(&-3.0), black_box(&3.0), black_box(0.001))?);
+        Ok(())
+    })
 }
 
 /// Filters at a fixed step (coefficients cached).

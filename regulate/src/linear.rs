@@ -150,13 +150,15 @@ const MAX_DOUBLING_STEPS: usize = 64;
 pub(crate) fn check_symmetric<T: Real + RealField, const N: usize>(
     matrix: &SMatrix<T, N, N>,
 ) -> Result<(), ControlError> {
+    let peak = matrix.amax();
+    if peak == T::ZERO {
+        return Ok(());
+    }
     // Both sides are divided by the largest entry, or the row sums could overflow to infinity,
     // which would accept any asymmetry.
-    let peak = Real::max(T::ONE, matrix.amax());
     let scaled = matrix.unscale(peak);
     let asymmetry = infinity_norm(&(scaled - scaled.transpose()));
-    let tolerance =
-        T::default_epsilon() * (T::ONE + T::ONE) * (T::ONE + T::ONE) * Real::max(T::ONE / peak, infinity_norm(&scaled));
+    let tolerance = T::default_epsilon() * (T::ONE + T::ONE) * (T::ONE + T::ONE) * infinity_norm(&scaled);
     if asymmetry <= tolerance {
         Ok(())
     } else {
@@ -246,8 +248,6 @@ trait DoublingMatrix<T: Real + RealField>: Copy {
     fn identity() -> Self;
     /// Returns `self + other`.
     fn plus(&self, other: &Self) -> Self;
-    /// Returns `self - other`.
-    fn minus(&self, other: &Self) -> Self;
     /// Returns `self * other`.
     fn times(&self, other: &Self) -> Self;
     /// Returns `self * scale`.
@@ -260,6 +260,8 @@ trait DoublingMatrix<T: Real + RealField>: Copy {
     fn row_sum_norm(&self) -> T;
     /// Returns `true` if every entry is finite.
     fn all_finite(&self) -> bool;
+    /// Returns `true` if every diagonal entry is within rounding of the one in `previous`.
+    fn diagonal_settled(&self, previous: &Self) -> bool;
 }
 
 impl<T: Real + RealField, const N: usize> DoublingMatrix<T> for SMatrix<T, N, N> {
@@ -268,9 +270,6 @@ impl<T: Real + RealField, const N: usize> DoublingMatrix<T> for SMatrix<T, N, N>
     }
     fn plus(&self, other: &Self) -> Self {
         self + other
-    }
-    fn minus(&self, other: &Self) -> Self {
-        self - other
     }
     fn times(&self, other: &Self) -> Self {
         self * other
@@ -289,6 +288,12 @@ impl<T: Real + RealField, const N: usize> DoublingMatrix<T> for SMatrix<T, N, N>
     }
     fn all_finite(&self) -> bool {
         check_finite(self).is_ok()
+    }
+    fn diagonal_settled(&self, previous: &Self) -> bool {
+        self.diagonal()
+            .iter()
+            .zip(previous.diagonal().iter())
+            .all(|(entry, before)| Real::abs(*entry - *before) <= T::default_epsilon() * Real::abs(*entry))
     }
 }
 
@@ -322,14 +327,13 @@ fn structured_doubling<T: Real + RealField, S: DoublingMatrix<T>>(
         if !next_solution.all_finite() {
             return Err(ControlError::NotConverged);
         }
-        let change = next_solution.minus(&solution).row_sum_norm();
+        // The change is positive semidefinite, so its diagonal bounds the rest of it. Each entry is
+        // compared with itself, because states in other units have solutions of other sizes.
+        let settled = next_solution.diagonal_settled(&solution);
         solution = next_solution;
         // A_k is the closed loop raised to the power 2^k, so it dies out only for the
         // stabilizing solution. H_k alone can settle at another one, such as P = 0 when Q = 0.
-        // A norm that overflows would pass any change as small.
-        let size = solution.row_sum_norm();
-        let settled = size.is_finite() && change <= T::default_epsilon() * Real::max(T::ONE, size);
-        if settled && transition.row_sum_norm() <= T::HALF {
+        if settled && Real::is_finite(solution.row_sum_norm()) && transition.row_sum_norm() <= T::HALF {
             // Halved before adding, so that a large solution does not overflow.
             let symmetric = solution.scaled(T::HALF).plus(&solution.transposed().scaled(T::HALF));
             return Ok(symmetric);
@@ -476,14 +480,6 @@ impl<T: Real + RealField, const N: usize, const P: usize> DoublingMatrix<T> for 
             bottom_right: self.bottom_right + other.bottom_right,
         }
     }
-    fn minus(&self, other: &Self) -> Self {
-        Self {
-            top_left: self.top_left - other.top_left,
-            top_right: self.top_right - other.top_right,
-            bottom_left: self.bottom_left - other.bottom_left,
-            bottom_right: self.bottom_right - other.bottom_right,
-        }
-    }
     fn times(&self, other: &Self) -> Self {
         self.product(other)
     }
@@ -525,6 +521,9 @@ impl<T: Real + RealField, const N: usize, const P: usize> DoublingMatrix<T> for 
             && check_finite(&self.top_right).is_ok()
             && check_finite(&self.bottom_left).is_ok()
             && check_finite(&self.bottom_right).is_ok()
+    }
+    fn diagonal_settled(&self, previous: &Self) -> bool {
+        self.top_left.diagonal_settled(&previous.top_left) && self.bottom_right.diagonal_settled(&previous.bottom_right)
     }
 }
 

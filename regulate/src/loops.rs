@@ -1,4 +1,4 @@
-//! Loop structures (tier 1): cascaded loops, feedforward and gain scheduling.
+//! Loop structures (tier 1): cascaded loops, a heading loop, feedforward and gain scheduling.
 //!
 //! Each is built from small blocks that call each other, not a monolithic controller.
 //!
@@ -7,6 +7,8 @@
 //! ([`Saturating`]) and the outer loop stops integrating in the direction the inner loop cannot
 //! follow ([`Inhibit`]), so the outer integrator does not wind up while the inner loop is
 //! saturated. The two loops share no types beyond the [`Saturation`] they exchange.
+//!
+//! A [`HeadingLoop`] is an outer loop for an angle: it turns the short way round, across ±180° too.
 //!
 //! [`Feedforward`] computes a model-based command that a feedback law adds before it saturates,
 //! for example through [`Pid::update_with_feedforward`](crate::pid::Pid::update_with_feedforward),
@@ -47,7 +49,7 @@
 //! ```
 
 use crate::limits::{Saturating, Saturation};
-use crate::{ControlError, Controller, Real};
+use crate::{ControlError, Controller, OutputLimits, Real};
 
 /// A controller whose integral action can be held in one direction, as a cascade's outer loop.
 ///
@@ -325,6 +327,216 @@ impl<Outer, Inner: Inhibit> Inhibit for Cascade<Outer, Inner> {
         self.inner.inhibit(direction);
         self.inhibited = direction;
     }
+}
+
+/// A proportional loop from a heading to a turn rate, which turns the short way round.
+///
+/// ```math
+/// e = \operatorname{wrap}(r - y) \in (-\pi, \pi], \qquad
+/// \omega = \operatorname{clamp}\left(k e + \omega_{\text{ff}},\ \omega_{\min},\ \omega_{\max}\right)
+/// ```
+///
+/// The heading may be any angle about one axis, in radians, and need not be wrapped. The turn rate
+/// is positive in the direction in which the heading grows, so the loop works in NED and in ENU
+/// alike.
+///
+/// It is the outer loop of a [`Cascade`] whose inner loop holds the turn rate. It has no integral
+/// action: an integral in the inner loop removes a steady disturbance such as a crosswind, and
+/// $1 / k$ should be a few times as long as the inner loop takes to follow.
+///
+/// Near a half turn, noise can change which way is shorter. The vehicle starts to turn all the
+/// same, and the choice is settled once it has.
+///
+/// # Examples
+///
+/// From 175° to -175° is 10° forward, not 350° back:
+///
+/// ```
+/// use regulate::loops::HeadingLoop;
+/// use regulate::{ControlError, Controller, OutputLimits};
+///
+/// let mut heading = HeadingLoop::new(0.5_f64, OutputLimits::symmetric(0.3)?)?;
+/// let turn_rate = heading.update(&(-175.0_f64).to_radians(), &175.0_f64.to_radians(), 0.01)?;
+/// assert!((turn_rate - 0.5 * 10.0_f64.to_radians()).abs() < 1e-12);
+/// # Ok::<(), ControlError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HeadingLoop<T: Real> {
+    gain: T,
+    limits: OutputLimits<T>,
+    saturation: Saturation,
+}
+
+impl<T: Real> HeadingLoop<T> {
+    /// Creates a heading loop.
+    ///
+    /// # Arguments
+    ///
+    /// * `gain` - $k$, in 1/s; positive. Its inverse is the time constant of the heading.
+    /// * `limits` - The turn rates $[\omega_{\min}, \omega_{\max}]$ it may ask for, in rad/s.
+    ///
+    /// # Returns
+    ///
+    /// The loop.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if the gain is NaN or $\pm\infty$, and
+    /// [`ControlError::InvalidParameter`] if it is not positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::HeadingLoop;
+    /// use regulate::{ControlError, OutputLimits};
+    ///
+    /// let limits = OutputLimits::symmetric(0.3)?;
+    /// assert_eq!(HeadingLoop::new(0.0, limits), Err(ControlError::InvalidParameter));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn new(gain: T, limits: OutputLimits<T>) -> Result<Self, ControlError> {
+        if !gain.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        if gain <= T::ZERO {
+            return Err(ControlError::InvalidParameter);
+        }
+        Ok(Self {
+            gain,
+            limits,
+            saturation: Saturation::Unsaturated,
+        })
+    }
+
+    /// Returns the gain $k$, in 1/s.
+    ///
+    /// # Returns
+    ///
+    /// $k$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::HeadingLoop;
+    /// # use regulate::{ControlError, OutputLimits};
+    ///
+    /// assert_eq!(HeadingLoop::new(0.5, OutputLimits::symmetric(0.3)?)?.gain(), 0.5);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn gain(&self) -> T {
+        self.gain
+    }
+
+    /// Returns the limits of the turn rate, in rad/s.
+    ///
+    /// # Returns
+    ///
+    /// $[\omega_{\min}, \omega_{\max}]$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::HeadingLoop;
+    /// # use regulate::{ControlError, OutputLimits};
+    ///
+    /// assert_eq!(HeadingLoop::new(0.5, OutputLimits::symmetric(0.3)?)?.limits().upper(), 0.3);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn limits(&self) -> OutputLimits<T> {
+        self.limits
+    }
+
+    /// Advances the loop with the turn rate of a heading setpoint that itself turns.
+    ///
+    /// Without it the vehicle trails such a setpoint by $\dot{r} / k$.
+    /// [`update`](Controller::update) is this method with $\omega_{\text{ff}} = 0$.
+    ///
+    /// # Arguments
+    ///
+    /// * `setpoint` - The heading setpoint $r$, in radians.
+    /// * `measurement` - The measured heading $y$, in radians.
+    /// * `turn_rate` - The feedforward $\omega_{\text{ff}} = \dot{r}$, in rad/s.
+    /// * `time_step` - The sample period, in seconds; only checked, since the law is static.
+    ///
+    /// # Returns
+    ///
+    /// The turn rate $\omega$ to hold, in rad/s.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$ or the turn rate would be, and
+    /// [`ControlError::InvalidParameter`] if `time_step` is not positive. The state is unchanged
+    /// on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::loops::HeadingLoop;
+    /// use regulate::{ControlError, OutputLimits};
+    ///
+    /// let mut heading = HeadingLoop::new(0.5, OutputLimits::symmetric(0.3)?)?;
+    /// // On the setpoint, which turns at 0.1 rad/s.
+    /// assert_eq!(heading.update_with_feedforward(1.0, 1.0, 0.1, 0.01)?, 0.1);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn update_with_feedforward(
+        &mut self,
+        setpoint: T,
+        measurement: T,
+        turn_rate: T,
+        time_step: T,
+    ) -> Result<T, ControlError> {
+        let requested = self.gain * wrapped(setpoint - measurement) + turn_rate;
+        if !requested.is_finite() || !time_step.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        if time_step <= T::ZERO {
+            return Err(ControlError::InvalidParameter);
+        }
+        let commanded = self.limits.clamp(requested);
+        self.saturation = Saturation::from_commands(requested, commanded);
+        Ok(commanded)
+    }
+}
+
+/// Returns the same angle in $(-\pi, \pi]$, or NaN if it is not finite.
+fn wrapped<T: Real>(angle: T) -> T {
+    let full_turn = T::PI + T::PI;
+    let remainder = angle % full_turn;
+    if remainder > T::PI {
+        remainder - full_turn
+    } else if remainder <= -T::PI {
+        remainder + full_turn
+    } else {
+        remainder
+    }
+}
+
+impl<T: Real> Controller for HeadingLoop<T> {
+    type Scalar = T;
+    type Setpoint = T;
+    type Measurement = T;
+    type Output = T;
+
+    fn update(&mut self, setpoint: &T, measurement: &T, time_step: T) -> Result<T, ControlError> {
+        self.update_with_feedforward(*setpoint, *measurement, T::ZERO, time_step)
+    }
+
+    fn reset(&mut self) {
+        self.saturation = Saturation::Unsaturated;
+    }
+}
+
+impl<T: Real> Saturating for HeadingLoop<T> {
+    fn saturation(&self) -> Saturation {
+        self.saturation
+    }
+}
+
+/// Does nothing: there is no integral action to hold. It lets the loop be the outer one of a
+/// [`Cascade`].
+impl<T: Real> Inhibit for HeadingLoop<T> {
+    fn inhibit(&mut self, _direction: Saturation) {}
 }
 
 /// A value that can be linearly interpolated, such as a gain or a set of PID gains.
@@ -710,6 +922,68 @@ impl<T: Real, V: Interpolate<T> + Copy, const N: usize> Schedule<T, V, N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn heading_loop() -> HeadingLoop<f64> {
+        HeadingLoop::new(0.5, OutputLimits::new(-0.2, 0.4).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_heading_turns_the_short_way_from_anywhere() {
+        let mut heading = HeadingLoop::new(1.0, OutputLimits::symmetric(10.0).unwrap()).unwrap();
+        for start in -36..=36 {
+            for turn in -17..=17 {
+                for whole_turns in [-2.0, 0.0, 3.0] {
+                    let start = f64::from(start) * 10.0;
+                    let end = start + f64::from(turn) * 10.0 + whole_turns * 360.0;
+                    let turn_rate = heading.update(&end.to_radians(), &start.to_radians(), 0.1).unwrap();
+                    assert!((turn_rate.to_degrees() - f64::from(turn) * 10.0).abs() < 1e-9);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_half_turn_is_wrapped_to_one_side() {
+        let half = core::f64::consts::PI;
+        for angle in [half, -half] {
+            assert_eq!(wrapped(angle), half);
+        }
+        assert_eq!(wrapped(core::f32::consts::PI), core::f32::consts::PI);
+        assert_eq!(wrapped(0.0), 0.0);
+    }
+
+    #[test]
+    fn a_turn_rate_is_limited_and_says_so() {
+        let mut heading = heading_loop();
+        assert_eq!(heading.update(&3.0, &0.0, 0.1), Ok(0.4));
+        assert_eq!(heading.saturation(), Saturation::Upper);
+        assert_eq!(heading.update(&-3.0, &0.0, 0.1), Ok(-0.2));
+        assert_eq!(heading.saturation(), Saturation::Lower);
+        heading.reset();
+        assert_eq!(heading, heading_loop());
+    }
+
+    #[test]
+    fn a_heading_loop_rejects_bad_inputs_unchanged() {
+        let limits = OutputLimits::symmetric(1.0).unwrap();
+        assert_eq!(HeadingLoop::new(f64::NAN, limits), Err(ControlError::NonFinite));
+        assert_eq!(HeadingLoop::new(-1.0, limits), Err(ControlError::InvalidParameter));
+        let mut heading = heading_loop();
+        heading.update(&3.0, &0.0, 0.1).unwrap();
+        let before = heading;
+        for (setpoint, measurement, turn_rate, time_step, error) in [
+            (f64::NAN, 0.0, 0.0, 0.1, ControlError::NonFinite),
+            (0.0, f64::INFINITY, 0.0, 0.1, ControlError::NonFinite),
+            (f64::MAX, -f64::MAX, 0.0, 0.1, ControlError::NonFinite),
+            (0.0, 0.0, f64::NAN, 0.1, ControlError::NonFinite),
+            (0.0, 0.0, 0.0, f64::NAN, ControlError::NonFinite),
+            (0.0, 0.0, 0.0, 0.0, ControlError::InvalidParameter),
+        ] {
+            let command = heading.update_with_feedforward(setpoint, measurement, turn_rate, time_step);
+            assert_eq!(command, Err(error));
+        }
+        assert_eq!(heading, before);
+    }
 
     #[test]
     fn interpolates_and_clamps() {
