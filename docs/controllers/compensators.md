@@ -70,8 +70,7 @@ A time step at or beyond the Nyquist limit, $\omega_0 \Delta t \ge \pi$, is an e
 no output limits, because they shape signals rather than command actuators: saturate downstream,
 in the loop they feed.
 
-The low-pass filters, the derivative and the rate limiter have a `reset_to(value)`, which starts
-them settled at a value. Call it with the first measurement. A derivative filter that starts from zero
+All of them have a `reset_to(value)`, which starts them settled at a value. Call it with the first measurement. A derivative filter that starts from zero
 takes the first sample for a jump, and a rate limiter ramps from zero instead of from where the
 plant is.
 

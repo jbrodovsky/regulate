@@ -1399,6 +1399,26 @@ impl<T: Real + RealField, const N: usize, const M: usize> StateFeedback<T, N, M>
         &self.gain
     }
 
+    /// Returns the limits of each input channel.
+    ///
+    /// # Returns
+    ///
+    /// The $M$ limits.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Matrix1;
+    /// # use regulate::linear::StateFeedback;
+    /// # use regulate::{ControlError, OutputLimits};
+    /// let controller = StateFeedback::new(Matrix1::new(3.0), [OutputLimits::symmetric(2.0)?])?;
+    /// assert!(controller.limits().iter().all(|limits| limits.upper() == 2.0));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn limits(&self) -> &[OutputLimits<T>; M] {
+        &self.limits
+    }
+
     /// Computes the law with a feedforward term added before saturation.
     ///
     /// ```math
@@ -1716,6 +1736,27 @@ impl<T: Real + RealField, const N: usize, const M: usize, const P: usize> Lqi<T,
     /// ```
     pub const fn integral_gain(&self) -> &SMatrix<T, M, P> {
         &self.integral_gain
+    }
+
+    /// Returns the limits of each input channel.
+    ///
+    /// # Returns
+    ///
+    /// The $M$ limits.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use nalgebra::Matrix1;
+    /// # use regulate::linear::{DiscreteStateSpace, Lqi};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// # let plant = DiscreteStateSpace::new(Matrix1::new(0.9), Matrix1::new(0.1), Matrix1::new(1.0), Matrix1::new(0.0), 0.1)?;
+    /// let controller = Lqi::new(&plant, &Matrix1::new(1.0), &Matrix1::new(1.0), &Matrix1::new(1.0), [OutputLimits::symmetric(2.0)?])?;
+    /// assert!(controller.limits().iter().all(|limits| limits.upper() == 2.0));
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn limits(&self) -> &[OutputLimits<T>; M] {
+        &self.limits
     }
 
     /// Returns the integrator state $z$.

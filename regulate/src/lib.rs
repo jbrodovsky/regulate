@@ -18,8 +18,8 @@
 //! - Tier 2: `linear`* (state-space models with zero-order-hold discretization, DARE, LQR, LQI
 //!   and pole placement), `compensator`* (filters, lead-lag, notch)
 //! - Tier 3: `geometric`* (attitude control on SO(3), pose and translational control on SE(3),
-//!   pointing references), [`nonlinear`] (sliding mode; INDI*), `allocation`* (pseudo-inverse,
-//!   redistribution, weighted least squares), and [`mpc`] after v1
+//!   pointing references), [`nonlinear`] (sliding mode; INDI*), and `allocation`* (pseudo-inverse,
+//!   redistribution, weighted least squares)
 //!
 //! For design and verification: [`plants`] (the [`plants::Plant`] trait for your own models, a
 //! fixed-step RK4 integrator and a few canonical plants) and [`metrics`] (step-response
@@ -68,7 +68,6 @@ pub mod limits;
 pub mod linear;
 pub mod loops;
 pub mod metrics;
-pub mod mpc;
 pub mod nonlinear;
 pub mod pid;
 pub mod plants;

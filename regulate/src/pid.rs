@@ -265,6 +265,9 @@ impl<T: Real> Interpolate<T> for Gains<T> {
 /// Saturation here means the final command $u_k$ (after output and rate limits) differs from
 /// the unsaturated law $v_k = k_p e_k + I_k - k_d D_k$.
 ///
+/// The enum is `#[non_exhaustive]`: a new scheme can come without a breaking change, so a `match`
+/// needs a wildcard arm.
+///
 /// # Examples
 ///
 /// ```
@@ -279,6 +282,7 @@ impl<T: Real> Interpolate<T> for Gains<T> {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub enum AntiWindup<T: Real> {
     /// Conditional integration, the default.
     ///
