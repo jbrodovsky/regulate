@@ -53,8 +53,10 @@ the two crates are meant to feel like one stack.
 11. **Compensator time step** (#15, #16): lead-lag and notch filters take `time_step` on every
     update like every other block, and recompute their prewarped Tustin coefficients only when
     it differs from the previous call (one `tan`), so a steady loop rate costs nothing extra
-    and a jittery scheduler stays correct. Direct form I state keeps past inputs and outputs
-    meaningful across a coefficient change. Compensators carry no output limits: they shape
+    and a jittery scheduler stays correct. The state is past signals, which stay meaningful across a
+    coefficient change: the last input and output of a first-order filter, and the outputs of the
+    two integrators of a second-order one. The second-order filters are not in direct form, whose
+    DC gain is lost to rounding in `f32` at high sample rates (#111). Compensators carry no output limits: they shape
     signals, not actuators.
 12. **Feedforward** (#13, James 2026-12-12): feedforward enters a PID loop inside the law,
     before saturation. `Pid::update_with_feedforward` computes
