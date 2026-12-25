@@ -35,6 +35,9 @@ $$
 with a large $\gamma$ so meeting $\nu$ dominates, and $u_p$ a preferred (trim) command. See
 [benchmarks](../benchmarks.md) for what each costs per step.
 
+Both pseudo-inverse methods return `InvalidParameter` when $B$ doesn't have full row rank, which can
+happen when an actuator fails. Weighted least squares still gives a best effort then.
+
 Keep $\gamma W_\nu^2 / W_u^2$ at or below $10^{12}$ in `f64` and $10^5$ in `f32`. Far above that the
 actuator weights are lost to rounding, and the solver returns `NotConverged`.
 
