@@ -64,6 +64,8 @@ $$
     I_k \leftarrow I_k + \frac{\Delta t_k}{T_t + \Delta t_k} (u_k - v_k)
     $$
 
+    With $k_i = 0$ (P or PD) there is nothing to unwind, and $I_k$ is held.
+
 - **Rate limit.** `PidBuilder::rate_limit(R)` bounds $\lvert u_k - u_{k-1} \rvert \le R \Delta t_k$.
   The first update after construction or a reset has no previous command, so only the output
   limits apply to it, and its derivative term is zero.
