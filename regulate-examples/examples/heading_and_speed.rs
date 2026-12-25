@@ -260,7 +260,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     for (label, samples) in runs {
         let (slowest, _) = range(samples, (41.0, 75.0), |sample| sample.speed);
         let (undershoot, _) = range(samples, (95.0, 120.0), |sample| sample.speed);
-        let settled = settling_time(samples, 40.0, 5.0).map_or("never".into(), |time| format!("{time:.2} s"));
+        let settled = settling_time(samples, 40.0, 5.0).map_or_else(|| "never".into(), |time| format!("{time:.2} s"));
         println!("{label:<32} {settled:>16} {slowest:>12.2} m/s {undershoot:>14.2} m/s");
     }
 
