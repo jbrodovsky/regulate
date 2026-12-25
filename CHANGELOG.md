@@ -31,8 +31,8 @@ minor version bump (0.x) may contain breaking changes.
 - `SecondOrderLowPass` and `Notch` keep their DC gain in `f32` at high sample rates (#111).
 - `redistributed_pseudo_inverse` returns `InvalidParameter` for a rank-deficient effectiveness instead of
   zero commands (#112).
-- `solve_dare`, `lqr_gain` and `Lqi` no longer give wrong gains for small weights, or for states whose
-  weights differ a lot, and small asymmetric matrices are rejected (#113).
+- Use relative convergence tolerances in `solve_dare`, `lqr_gain`, and `Lqi` to improve accuracy with
+  small or uneven weights, and reject asymmetric matrices relative to their scale (#113).
 - `Pid`'s clamping anti-windup integrates up to the limit instead of stalling below it or freezing
   under a rate limit, and `saturation()` reports what the law asked for (#92).
 - `StateFeedback` and `SlidingMode` return `NonFinite` instead of clamping a NaN (#93).
