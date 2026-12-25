@@ -446,20 +446,51 @@ pub fn print_metrics_header() {
 /// # Examples
 ///
 /// ```
-/// use regulate::metrics::StepMetrics;
+/// use regulate::metrics::{StepConfig, step_metrics};
 /// use regulate_examples::harness::print_metrics;
 ///
-/// let metrics = StepMetrics { rise_time: 0.1, overshoot: 0.0, settling_time: 0.2, steady_state_error: 0.0 };
-/// print_metrics("design", &metrics);
+/// let metrics = step_metrics(&[0.0, 0.1, 0.2], &[0.0, 1.0, 1.0], 1.0, &StepConfig::default())?;
+/// print_metrics("simulated", &metrics);
 /// # assert!(metrics.rise_time > 0.0);
+/// # Ok::<(), regulate::ControlError>(())
 /// ```
 pub fn print_metrics(label: &str, metrics: &StepMetrics<f64>) {
-    println!(
-        "{label:<34} {:>8.1} ms {:>8.1} % {:>8.1} ms {:>13.4}",
-        1e3 * metrics.rise_time,
-        1e2 * metrics.overshoot,
-        1e3 * metrics.settling_time,
+    print_metrics_row(
+        label,
+        metrics.rise_time,
+        metrics.overshoot,
+        metrics.settling_time,
         metrics.steady_state_error,
+    );
+}
+
+/// Prints the row of a first-order lag's step response, which a design aims for.
+///
+/// It neither overshoots nor leaves an error.
+///
+/// # Arguments
+///
+/// * `label` - The design.
+/// * `rise_time` - The lag's rise time, in seconds.
+/// * `settling_time` - The lag's settling time, in seconds.
+///
+/// # Examples
+///
+/// ```
+/// regulate_examples::harness::print_first_order_design("design", 0.1, 0.2);
+/// # assert!(true);
+/// ```
+pub fn print_first_order_design(label: &str, rise_time: f64, settling_time: f64) {
+    print_metrics_row(label, rise_time, 0.0, settling_time, 0.0);
+}
+
+/// Prints one row, with times in seconds and the overshoot as a fraction.
+fn print_metrics_row(label: &str, rise_time: f64, overshoot: f64, settling_time: f64, steady_state_error: f64) {
+    println!(
+        "{label:<34} {:>8.1} ms {:>8.1} % {:>8.1} ms {steady_state_error:>13.4}",
+        1e3 * rise_time,
+        1e2 * overshoot,
+        1e3 * settling_time,
     );
 }
 

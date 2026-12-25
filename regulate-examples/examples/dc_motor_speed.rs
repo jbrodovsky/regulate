@@ -18,13 +18,14 @@
 
 use std::error::Error;
 
-use regulate::metrics::StepMetrics;
 use regulate::pid::Pid;
 use regulate::plants::{DcMotor, Plant};
 use regulate::{ControlError, Controller, OutputLimits};
 use regulate_examples::dc_motor::{HOBBY_MOTOR, SUPPLY_VOLTAGE};
 use regulate_examples::figure::{Color, Corner, Figure};
-use regulate_examples::harness::{Options, Response, check, print_metrics, print_metrics_header, simulate};
+use regulate_examples::harness::{
+    Options, Response, check, print_first_order_design, print_metrics, print_metrics_header, simulate,
+};
 use regulate_examples::hold;
 
 /// The controller's period $\Delta t$, in seconds: a 1 kHz loop.
@@ -173,15 +174,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     println!();
     print_metrics_header();
-    print_metrics(
-        "design (first-order lag)",
-        &StepMetrics {
-            rise_time: design_rise_time,
-            overshoot: 0.0,
-            settling_time: design_settling_time,
-            steady_state_error: 0.0,
-        },
-    );
+    print_first_order_design("design (first-order lag)", design_rise_time, design_settling_time);
     print_metrics(&format!("{SMALL_STEP} rad/s, unsaturated"), &small_metrics);
     print_metrics(&format!("{LARGE_STEP} rad/s, limit in controller"), &inside_metrics);
     print_metrics(&format!("{LARGE_STEP} rad/s, limit as wrapper"), &outside_metrics);

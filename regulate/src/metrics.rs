@@ -74,7 +74,10 @@ impl Default for StepConfig<f32> {
     }
 }
 
-/// The metrics of one step response.
+/// The metrics of one step response, from [`step_metrics`].
+///
+/// The struct is `#[non_exhaustive]`: a new metric can come without a breaking change, so only this
+/// crate can build one with a struct literal.
 ///
 /// # Examples
 ///
@@ -89,6 +92,7 @@ impl Default for StepConfig<f32> {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
 pub struct StepMetrics<T: Real> {
     /// Time from the rise start to the rise end, in seconds, interpolated between samples.
     pub rise_time: T,

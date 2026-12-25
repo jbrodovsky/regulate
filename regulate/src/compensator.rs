@@ -363,6 +363,44 @@ impl<T: Real> LeadLag<T> {
             .update(input, time_step, |step| parameters.compute_coefficients(step))
     }
 
+    /// Starts the compensator as if its input had been constant for a long time.
+    ///
+    /// Call it with the first sample, so the compensator has no transient of its own. The output is
+    /// then $k$ times `value`.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - The constant input the compensator has settled at.
+    ///
+    /// # Returns
+    ///
+    /// Nothing, or an error for a value that is not finite.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if `value` or the output is NaN or $\pm\infty$. The state is
+    /// unchanged on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::LeadLag;
+    /// use regulate::ControlError;
+    ///
+    /// let mut lead = LeadLag::new(2.0_f64, 1.0, 10.0)?;
+    /// lead.reset_to(3.0)?;
+    /// assert!((lead.update(3.0, 0.01)? - 6.0).abs() < 1e-12);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn reset_to(&mut self, value: T) -> Result<(), ControlError> {
+        let output = self.gain * value;
+        if !value.is_finite() || !output.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        self.memory.settle_at(value, output);
+        Ok(())
+    }
+
     /// Clears the filter memory to zero. Parameters are kept.
     ///
     /// # Examples
@@ -565,6 +603,41 @@ impl<T: Real> Notch<T> {
         let parameters = *self;
         self.memory
             .update(input, time_step, |step| parameters.compute_coefficients(step))
+    }
+
+    /// Starts the notch as if its input had been constant for a long time.
+    ///
+    /// Call it with the first sample, so the notch has no transient of its own.
+    ///
+    /// # Arguments
+    ///
+    /// * `value` - The constant input the notch has settled at.
+    ///
+    /// # Returns
+    ///
+    /// Nothing, or an error for a value that is not finite.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::NonFinite`] if `value` is NaN or $\pm\infty$. The state is unchanged on error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use regulate::compensator::Notch;
+    /// use regulate::ControlError;
+    ///
+    /// let mut notch = Notch::new(100.0_f64, 0.5, 0.0)?;
+    /// notch.reset_to(20.0)?; // the first reading
+    /// assert!((notch.update(20.0, 0.001)? - 20.0).abs() < 1e-9);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub fn reset_to(&mut self, value: T) -> Result<(), ControlError> {
+        if !value.is_finite() {
+            return Err(ControlError::NonFinite);
+        }
+        self.memory.settle_at(value);
+        Ok(())
     }
 
     /// Clears the filter memory to zero. Parameters are kept.
@@ -1378,6 +1451,23 @@ mod tests {
             assert!((second_order.update(5.0, time_step).unwrap() - 5.0).abs() < 1e-12);
             assert_eq!(derivative.update(5.0, time_step), Ok(0.0));
         }
+    }
+
+    #[test]
+    fn compensators_reset_to_a_value_stay_there() {
+        let mut lag = LeadLag::new(4.0_f64, 20.0, 2.0).unwrap();
+        let mut notch = Notch::new(30.0_f64, 0.5, 0.1).unwrap();
+        lag.reset_to(5.0).unwrap();
+        notch.reset_to(5.0).unwrap();
+        for time_step in [0.01, 0.013, 0.007, 0.01] {
+            assert!((lag.update(5.0, time_step).unwrap() - 20.0).abs() < 1e-12);
+            assert!((notch.update(5.0, time_step).unwrap() - 5.0).abs() < 1e-12);
+        }
+        let before = (lag, notch);
+        assert_eq!(lag.reset_to(f64::NAN), Err(ControlError::NonFinite));
+        assert_eq!(lag.reset_to(f64::MAX), Err(ControlError::NonFinite));
+        assert_eq!(notch.reset_to(f64::INFINITY), Err(ControlError::NonFinite));
+        assert_eq!((lag, notch), before);
     }
 
     #[test]

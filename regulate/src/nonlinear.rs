@@ -173,6 +173,26 @@ impl<T: Real> SlidingMode<T> {
         &self.config
     }
 
+    /// Returns the limits of the output.
+    ///
+    /// # Returns
+    ///
+    /// $[u_{\min}, u_{\max}]$.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use regulate::nonlinear::{SlidingMode, SlidingModeConfig};
+    /// # use regulate::{ControlError, OutputLimits};
+    /// let config = SlidingModeConfig { surface_slope: 1.0, switching_gain: 2.0, boundary_layer: 0.1 };
+    /// let controller = SlidingMode::new(config, OutputLimits::symmetric(1.0)?)?;
+    /// assert_eq!(controller.limits().upper(), 1.0);
+    /// # Ok::<(), ControlError>(())
+    /// ```
+    pub const fn limits(&self) -> OutputLimits<T> {
+        self.limits
+    }
+
     /// Returns the sliding variable $s = \dot{e} + \lambda e$.
     ///
     /// # Arguments
@@ -442,6 +462,26 @@ mod indi {
         /// ```
         pub const fn inverse_effectiveness(&self) -> &SMatrix<T, N, N> {
             &self.inverse_effectiveness
+        }
+
+        /// Returns the limits of each actuator.
+        ///
+        /// # Returns
+        ///
+        /// The $N$ limits.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// # use nalgebra::Matrix1;
+        /// # use regulate::nonlinear::Indi;
+        /// # use regulate::{ControlError, OutputLimits};
+        /// let controller = Indi::new(Matrix1::new(4.0), [OutputLimits::symmetric(2.0)?])?;
+        /// assert!(controller.limits().iter().all(|limits| limits.upper() == 2.0));
+        /// # Ok::<(), ControlError>(())
+        /// ```
+        pub const fn limits(&self) -> &[OutputLimits<T>; N] {
+            &self.limits
         }
     }
 
