@@ -102,9 +102,12 @@ fn minimum_norm<T: Real + RealField, const N: usize, const M: usize>(
 /// Cheap and usually good, but not optimal; when too few free actuators remain to span $\nu$ it
 /// returns the clamped commands and $B u \ne \nu$.
 ///
+/// $B$ itself must span every axis. If it may not, for example after an actuator has failed, use
+/// [`weighted_least_squares`], which gives a best effort for any $B$.
+///
 /// # Arguments
 ///
-/// * `effectiveness` - The control effectiveness $B$.
+/// * `effectiveness` - The control effectiveness $B$, full row rank.
 /// * `virtual_command` - The desired virtual command $\nu$.
 /// * `limits` - The limits of each of the $M$ actuators.
 ///
@@ -114,7 +117,8 @@ fn minimum_norm<T: Real + RealField, const N: usize, const M: usize>(
 ///
 /// # Errors
 ///
-/// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$.
+/// [`ControlError::NonFinite`] if an input is NaN or $\pm\infty$, and
+/// [`ControlError::InvalidParameter`] if $B$ is rank deficient, as for [`pseudo_inverse`].
 ///
 /// # Examples
 ///
@@ -138,8 +142,12 @@ pub fn redistributed_pseudo_inverse<T: Real + RealField, const N: usize, const M
     check_finite(effectiveness)?;
     check_finite(virtual_command)?;
     let mut saturated = [false; M];
-    let mut command = SVector::<T, M>::zeros();
+    let mut command = minimum_norm(effectiveness, virtual_command).ok_or(ControlError::InvalidParameter)?;
+    // Every pass but the last clamps at least one more actuator.
     for _ in 0..=M {
+        if !clamp_violations(&mut command, limits, &mut saturated) {
+            return Ok(command);
+        }
         let free = mask_columns(effectiveness, &saturated);
         let residual = virtual_command - (effectiveness - free) * command;
         let Some(free_command) = minimum_norm(&free, &residual) else {
@@ -149,9 +157,6 @@ pub fn redistributed_pseudo_inverse<T: Real + RealField, const N: usize, const M
             if !*fixed {
                 *entry = *solved;
             }
-        }
-        if !clamp_violations(&mut command, limits, &mut saturated) {
-            return Ok(command);
         }
     }
     clamp_all(&mut command, limits);

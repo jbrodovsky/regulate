@@ -303,6 +303,9 @@ pub enum AntiWindup<T: Real> {
     /// the two agree for $\Delta t \ll T_t$, and unlike the forward form it never overcorrects,
     /// so the integrator stays stable for any time step. A common choice is
     /// $T_t = \sqrt{T_i T_d}$.
+    ///
+    /// With $k_i = 0$ there is no windup to undo and no integral action to recover from the bleed, so
+    /// $I_k$ is held, as under [`Clamping`](Self::Clamping).
     BackCalculation {
         /// The tracking time constant $T_t > 0$, in seconds.
         tracking_time: T,
@@ -761,8 +764,8 @@ impl<T: Real> Pid<T> {
     /// instead, or the first automatic command is off by $u_{\text{ff}}$.
     ///
     /// With $k_i = 0$ nothing integrates afterwards, so $I_k$ stays as a fixed bias (a manual
-    /// reset) until the next `track` or [`reset`](Controller::reset). Only
-    /// [`AntiWindup::BackCalculation`] changes it, by bleeding it off while the output saturates.
+    /// reset) until the next `track` or [`reset`](Controller::reset), under either [`AntiWindup`]
+    /// scheme.
     ///
     /// # Arguments
     ///
@@ -999,7 +1002,12 @@ impl<T: Real> Pid<T> {
                 }
             }
             AntiWindup::BackCalculation { tracking_time } => {
-                let bleed = (output - unsaturated) * time_step / (tracking_time + time_step);
+                let bleed = if self.gains.integral == T::ZERO {
+                    // Nothing winds up without integral action, and nothing would undo the bleed.
+                    T::ZERO
+                } else {
+                    (output - unsaturated) * time_step / (tracking_time + time_step)
+                };
                 Step {
                     integral: integral + bleed,
                     output,
