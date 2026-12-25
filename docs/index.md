@@ -18,7 +18,7 @@ vehicle or process they are driving. Building blocks (PID, feedforward, gain sch
 filters, compensators, state feedback) compose by plain function calls, and every command is bounded and
 finite. One `no_std`, panic-free API runs from a desktop simulation to a flight controller.
 
-!!! warning "Status: 0.7, pre-1.0"
+!!! warning "Status: 0.8, pre-1.0"
     Every controller on this site is implemented and tested. The `Controller` trait is frozen for
     1.0. The rest of the API may still change in a minor release (0.x) before then, and the
     [changelog](https://github.com/jbrodovsky/regulate/blob/main/CHANGELOG.md) marks what does.

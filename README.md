@@ -19,7 +19,7 @@
 
 Feedback control in Rust, written the way the math is written.
 
-> **Status:** 0.7, tiers 1 to 3. Tier 1: the `Controller` trait, a PID controller (anti-windup,
+> **Status:** 0.8, tiers 1 to 3. Tier 1: the `Controller` trait, a PID controller (anti-windup,
 > derivative filter, output and rate limits, bumpless transfer), cascaded loops with saturation
 > feedback, feedforward, gain scheduling, filters, and lead-lag and notch compensators. Tier 2: discrete
 > state-space models, the discrete Riccati equation, LQR and LQI state feedback, reference
@@ -41,8 +41,8 @@ It is the control half of an open GNC stack, and the companion to [`estimate`](h
 
 ```toml
 [dependencies]
-regulate = "0.7"
-# On a microcontroller: regulate = { version = "0.7", default-features = false }
+regulate = "0.8"
+# On a microcontroller: regulate = { version = "0.8", default-features = false }
 ```
 
 ```rust

@@ -58,6 +58,8 @@ just ci
 | `coverage`   | line coverage of the core with cargo-tarpaulin, at least 90%           |
 | `rustdoc`    | `cargo doc` with every rustdoc lint denied                             |
 | `doc-lint`   | `cargo xtask doc-lint`: every public item follows the doc template     |
+| `api-audit`  | no type of an unapproved crate in the public API                       |
+| `semver`     | no breaking change since the last release that the version doesn't declare |
 | `user-guide` | strict MkDocs build of the user guide                                  |
 | `bare-metal` | the core and both example firmwares build for `thumbv7em-none-eabihf`  |
 
@@ -143,8 +145,9 @@ crate. Moving to a semver-incompatible release of nalgebra is therefore a breaki
 Both are 0.x, and `regulate` stays 0.x at least until nalgebra is not
 ([design.md, decision 16](docs/design.md)).
 
-CI runs [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) on every pull request against
-its base branch. It only reports: look at it to see whether a change is breaking.
+CI runs [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) against the latest release on
+crates.io, so an accidental breaking change fails. The first pull request with an intended one raises the minor
+version in `Cargo.toml`. The check does not notice a new nalgebra version.
 
 ### What a release may change
 

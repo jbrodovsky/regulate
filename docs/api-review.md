@@ -95,4 +95,4 @@ design.md decision 23), state feedback has a reference feedforward (24), `compen
 - **The nalgebra gate** (decision 16, #36). nalgebra is at 0.35 and is part of the public API, so either
   1.0 waits for nalgebra 1.0, or a new nalgebra version means a new major version of regulate.
 - **An attitude type of its own** (decision 21), if a shared Lie-groups crate exists by then.
-- **CI:** make the semver check a gate instead of a report.
+- **CI:** make the semver check a gate instead of a report. **Done in 0.8.**
