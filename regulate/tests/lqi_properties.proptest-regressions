@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 2f3f0fe61624b5c73e20fea31f187f3918d89f77acc54edc5d174c9a259a9596 # shrinks to control_loop = Loop { plant: DiscreteStateSpace { a: [[0.5]], b: [[0.05]], c: [[1.0]], d: [[0.0]], time_step: 0.1 }, controller: Lqi { state_gain: [[5.267757022495906]], integral_gain: [[-2.7320938549944747]], output_matrix: [[1.0]], limits: [OutputLimits { lower: -0.1, upper: 0.1 }], integral: [[0.0]] }, limit: 0.1 }, unreachable = [64.24229449349299], reachable = 0.0
