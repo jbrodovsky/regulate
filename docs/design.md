@@ -213,6 +213,15 @@ the two crates are meant to feel like one stack.
       gain at the cutoff exactly but scale the slope of a ramp, which is what a derivative is for.
     - One channel each. Several channels are an array of filters, since filters are `Copy`.
 
+26. **Heading** (#109): the core has the one part that is easy to get wrong, `loops::HeadingLoop`, a
+    proportional loop on a wrapped angle with a limited turn rate. The rest of a heading and speed
+    controller (drag, propellers, rudder) belongs to a vehicle and lives in the
+    `heading_and_speed` example, as the constraint below says.
+    - It has no integral action. The integral belongs in the turn rate loop, next to the actuator, whose
+      saturation it has to hear about.
+    - Wrapping needs the remainder, so the sealed `Real` has `Rem` as a supertrait. Both are in
+      `core`, so no `libm` is needed.
+
 ## Open
 
 - **MPC solver trait** (after v1). The minimum interface that both an embedded QP solver and a

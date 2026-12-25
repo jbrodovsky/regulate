@@ -9,6 +9,7 @@
 //!   `--figure`
 //! - [`dc_motor`] is the motor that the desktop examples and both firmware builds drive
 //! - [`cart_pole`], [`aircraft`] and [`furnace`] are the plants of the other worked examples
+//! - [`boat`] is the plant of the heading and speed example
 //! - [`rigid_body`] is the free-flying body of the attitude, pose, pointing and quadrotor examples
 //!
 //! Each file in `examples/` runs with `cargo run -p regulate-examples --example <name>` and exits
@@ -43,6 +44,8 @@ use regulate::plants::{Plant, rk4_step};
 
 #[cfg(feature = "std")]
 pub mod aircraft;
+#[cfg(feature = "std")]
+pub mod boat;
 #[cfg(feature = "std")]
 pub mod cart_pole;
 pub mod dc_motor;

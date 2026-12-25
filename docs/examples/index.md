@@ -28,6 +28,7 @@ result leaves its bounds. CI runs them all.
 | [Feedforward](../controllers/feedforward.md) | `feedforward` | | | ✓ | | ✓ |
 | [Gain scheduling](../controllers/gain-scheduling.md) | `gain_scheduling` | | | | ✓ | ✓ |
 | [Cascades](../controllers/cascade.md) | `cascade` | ✓ | | ✓ | | |
+| [Heading and speed](../controllers/heading.md) | `heading_and_speed` | | | | | |
 | [Filters and compensators](../controllers/compensators.md) | `filters`, `compensators` | | | | ✓ | |
 | [Pole placement](../controllers/pole-placement.md) | `pole_placement` | | ✓ | | | |
 | [LQR](../controllers/lqr.md) | `lqr`, `reference_feedforward` | | ✓ | | | |

@@ -89,6 +89,7 @@ nav:
       - Feedforward: controllers/feedforward.md
       - Gain scheduling: controllers/gain-scheduling.md
       - Cascades: controllers/cascade.md
+      - Heading and speed: controllers/heading.md
       - Filters and compensators: controllers/compensators.md
       - Pole placement: controllers/pole-placement.md
       - LQR: controllers/lqr.md

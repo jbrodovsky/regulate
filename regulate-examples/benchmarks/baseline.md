@@ -1,6 +1,7 @@
 | Benchmark | What it runs | Instructions |
 |---|---|---:|
 | `pid_update` | PID with derivative filter, rate limit and back-calculation | 200 |
+| `heading_loop_update` | Heading loop, across ±180° | 93 |
 | `lead_lag_update` | Lead-lag at a fixed step (cached coefficients) | 69 |
 | `low_pass_update` | First-order low-pass (cached coefficients) | 36 |
 | `second_order_low_pass_update` | Second-order low-pass (cached coefficients) | 79 |
