@@ -8,12 +8,16 @@ minor version bump (0.x) may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-25
+
 ### Changed
 
 - **Breaking:** `pid::AntiWindup` and `metrics::StepMetrics` are `#[non_exhaustive]`, so that a new
   scheme or metric won't be a breaking change. A `match` on `AntiWindup` needs a wildcard arm, and
-  `StepMetrics` can no longer be built with a struct literal.
-- **Breaking:** the `mpc` module, which was empty, is removed until there is an implementation.
+  `StepMetrics` can no longer be built with a struct literal: take it from `step_metrics`, and end a
+  pattern on it with `..`.
+- **Breaking:** the `mpc` module, which was empty, is removed until there is an implementation. Delete
+  any import of it.
 - `SecondOrderLowPass` and `Notch` have a new internal form (see #111 below), so their outputs differ
   from 0.7 by rounding at a fixed time step, and are more accurate under a varying one.
 
@@ -288,7 +292,8 @@ loop, and examples on the desktop and a Cortex-M4F.
 
 A placeholder release that reserved the crate name on crates.io.
 
-[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/jbrodovsky/regulate/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/jbrodovsky/regulate/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/jbrodovsky/regulate/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/jbrodovsky/regulate/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/jbrodovsky/regulate/compare/v0.4.0...v0.5.0

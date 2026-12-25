@@ -12,7 +12,7 @@ default:
     @just --list
 
 # Every CI job, in order.
-ci: fmt deny clippy test examples coverage rustdoc doc-lint api-audit user-guide bare-metal qemu
+ci: fmt deny clippy test examples coverage rustdoc doc-lint api-audit semver user-guide bare-metal qemu
 
 # rustfmt: check formatting.
 fmt:
@@ -89,10 +89,17 @@ doc-lint:
     cargo xtask doc-lint
 
 # public API audit: no unapproved crate in the API (design.md decision 16). Needs a nightly
-# toolchain and `cargo install cargo-public-api`. CI also reports an API diff and semver check.
+# toolchain and `cargo install cargo-public-api`. CI also reports an API diff.
 api-audit:
     cargo +nightly public-api -p regulate --all-features --simplified > target/public-api.txt
     cargo xtask api-audit target/public-api.txt
+
+# The flags exported above are cleared: the path of the KaTeX header is relative to the workspace root,
+# and cargo-semver-checks runs rustdoc from elsewhere.
+# semver: no breaking change since the latest release on crates.io that the version doesn't declare.
+# Needs `cargo install cargo-semver-checks`.
+semver:
+    RUSTFLAGS= RUSTDOCFLAGS= cargo semver-checks -p regulate --all-features
 
 # user guide (mkdocs), strict build.
 user-guide:

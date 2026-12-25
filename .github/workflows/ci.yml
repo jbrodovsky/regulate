@@ -179,12 +179,14 @@ jobs:
       - name: Public API diff against the base branch
         if: github.event_name == 'pull_request'
         run: cargo +nightly public-api -p regulate --all-features --simplified diff "origin/${{ github.base_ref }}..HEAD" | tee -a "$GITHUB_STEP_SUMMARY"
-      # Report only until 1.0: pre-1.0 releases break freely (design.md decision 16). Make this
-      # gating when the crate reaches 1.0.
-      - name: Semver check against the base branch
-        if: github.event_name == 'pull_request'
-        continue-on-error: true
-        run: cargo semver-checks -p regulate --all-features --baseline-rev "origin/${{ github.base_ref }}"
+      # Gate: no breaking change since the latest release on crates.io, unless the version in Cargo.toml
+      # declares it. See "Versioning" in CONTRIBUTING.md.
+      - name: Semver check against the latest release
+        run: cargo semver-checks -p regulate --all-features
+        env:
+          # The KaTeX header's path is relative to the workspace root, and cargo-semver-checks runs
+          # rustdoc from elsewhere.
+          RUSTDOCFLAGS: ""
 
   user-guide:
     name: user guide (mkdocs)
