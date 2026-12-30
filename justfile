@@ -91,6 +91,7 @@ doc-lint:
 # public API audit: no unapproved crate in the API (design.md decision 16). Needs a nightly
 # toolchain and `cargo install cargo-public-api`. CI also reports an API diff.
 api-audit:
+    mkdir -p target
     cargo +nightly public-api -p regulate --all-features --simplified > target/public-api.txt
     cargo xtask api-audit target/public-api.txt
 
