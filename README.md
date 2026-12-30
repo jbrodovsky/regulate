@@ -196,6 +196,35 @@ mkdocs.yml          docs site config
 
 Preview the docs with `just serve` (`uvx --with-requirements docs/requirements.txt mkdocs serve`).
 
+## Running the full CI locally
+
+To use or change `regulate`, you need [Rust](https://rustup.rs) and the linker that its installer
+asks for (on Ubuntu, `sudo apt install build-essential`): `cargo build` and `cargo test` need
+nothing else. The tools below are optional. With all of them, `just ci` runs the checks of every job
+of [`ci.yml`](.github/workflows/ci.yml) on your computer, the embedded ones included, and each
+recipe also runs alone. The commands are for Ubuntu, and the recipes need a Linux with bash and
+coreutils, for `timeout` around the emulator.
+
+| Tool | Recipes that need it | Install |
+|---|---|---|
+| [just](https://github.com/casey/just) | all of them | `cargo install --locked just` |
+| [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) | `just deny`, `just audit` | `cargo install --locked cargo-deny` |
+| [cargo-tarpaulin](https://github.com/xd009642/tarpaulin) | `just coverage` | `cargo install --locked cargo-tarpaulin` |
+| [uv](https://docs.astral.sh/uv/) | `just user-guide`, `just serve` | from its site |
+| A nightly Rust and [cargo-public-api](https://github.com/cargo-public-api/cargo-public-api) | `just api-audit` | `rustup toolchain install nightly --profile minimal`, `cargo install --locked cargo-public-api` |
+| [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) | `just semver` | `cargo install --locked cargo-semver-checks` |
+| GNU `size` | `just bare-metal`, for the size of the firmware | `sudo apt install binutils` |
+| [QEMU](https://www.qemu.org) | `just qemu`: the PID firmware and the benchmarks on an emulated Cortex-M4F | `sudo apt install --no-install-recommends qemu-system-arm` |
+
+The ARM builds need no cross compiler: [`rust-toolchain.toml`](rust-toolchain.toml) adds the
+`thumbv7em-none-eabihf` target with the first `cargo` command, and Rust's own linker links the
+firmware, so there is no `arm-none-eabi-gcc` to install. The nightly toolchain only lists the public
+API; everything is built and linted with the pinned one.
+
+One thing stays with GitHub Actions: on a pull request, the `api-audit` job also writes the
+difference of the public API from the base branch into its summary. That is a report and not a
+check, and no recipe makes it.
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, the code rules and

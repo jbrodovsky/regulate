@@ -37,6 +37,8 @@ For security vulnerabilities, follow [SECURITY.md](SECURITY.md) and don't open a
   (`just coverage`): `cargo install cargo-tarpaulin`.
 - **[cargo-deny](https://github.com/EmbarkStudios/cargo-deny)** checks dependency licenses and
   advisories (`just deny`, `just audit`): `cargo install cargo-deny`.
+- **The rest of `just ci`**, QEMU for the firmware among it, is in the README under
+  [Running the full CI locally](README.md#running-the-full-ci-locally).
 
 ## Before you open a pull request
 
